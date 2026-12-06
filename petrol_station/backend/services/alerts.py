@@ -25,9 +25,15 @@ WARNING_KINDS = (
     ("MONTHLY_REVIEW_REQUIRED", "Monthly review", "A reporting period ended and its profit and loss is ready to review.", True),
     ("FUEL_PRICE_UPDATE_REQUIRED", "Fuel price review", "First Wednesday of the period: keep or update each fuel price.", True),
     ("SECURITY", "Security", "A device was blocked after suspicious login attempts or requests.", True),
+    ("GOVERNMENT_PAYMENT_DUE", "Government payment coming up",
+     "First reminder: a tax, levy, licence or fee is due soon - prepare the money.", False),
+    ("GOVERNMENT_PAYMENT_DEADLINE", "Government payment deadline",
+     "Final reminder: a government payment's deadline is close or has passed and it is not marked paid.", True),
 )
-# These are always urgent: the price review must be done, and attacks must never be missed.
-ALWAYS_URGENT = frozenset({"FUEL_PRICE_UPDATE_REQUIRED", "SECURITY"})
+# These are always urgent: the price review must be done, attacks must never be missed, and a cash or
+# fuel shortage must never be made "not urgent" by the person who could be hiding it (audit S-01).
+ALWAYS_URGENT = frozenset({"FUEL_PRICE_UPDATE_REQUIRED", "SECURITY", "DEPOSIT_DIFFERENCE", "STOCK_MISMATCH",
+                           "MISSING_STOCK_UPDATE"})
 _USUAL = {kind: urgent for kind, _, _, urgent in WARNING_KINDS}
 
 

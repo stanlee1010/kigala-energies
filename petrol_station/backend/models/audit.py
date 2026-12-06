@@ -7,6 +7,7 @@ ALERT_TYPES = (
     "LOW_STOCK", "STOCK_MISMATCH", "METER_ERROR", "MISSING_SHIFT", "DEPOSIT_DIFFERENCE",
     "REFILL_NOT_RECONCILED", "FUEL_PRICE_UPDATE_REQUIRED", "MONTHLY_REVIEW_REQUIRED",
     "MISSING_STOCK_UPDATE", "TANK_OVER_CAPACITY", "TANK_STOCK_NEGATIVE", "SECURITY",
+    "GOVERNMENT_PAYMENT_DUE", "GOVERNMENT_PAYMENT_DEADLINE",
 )
 SEVERITIES = ("INFO", "WARNING", "CRITICAL")
 
@@ -68,3 +69,16 @@ class AuditLog(SerializerMixin, db.Model):
         data["old_values"] = json.loads(self.old_values) if self.old_values else None
         data["new_values"] = json.loads(self.new_values) if self.new_values else None
         return data
+
+
+class AuditSeal(db.Model):
+    """The fingerprint of one audit log entry, made from the entry and the fingerprint before it
+    (services/audit_chain.py). Rows are only ever added: an entry changed or deleted directly in the
+    database no longer matches, and the director's Oversight page says so (security review S-01)."""
+
+    __tablename__ = "audit_seals"
+
+    audit_id = db.Column(db.Integer, primary_key=True, autoincrement=False)   # no foreign key: outlives a deleted entry
+    previous_id = db.Column(db.Integer, unique=True)               # one chain: two seals never follow the same entry
+    fingerprint = db.Column(db.String(64), nullable=False)          # SHA-256, hex
+    sealed_at = db.Column(db.DateTime, nullable=False, default=utcnow)

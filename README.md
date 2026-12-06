@@ -9,16 +9,19 @@ petrol station only, with no hotel, shop or restaurant modules.
 
 1. Double-click **`start.bat`**. You can also open this folder in VS Code and press **Ctrl+Shift+B**.
 2. Open <http://localhost:8000>.
-3. Log in as **`manager`** with the password **`ChangeMe123!`**. You must change it at first login.
+3. Log in as **`manager`** with the password shown in the server window the first time it starts. It is
+   also kept in `petrol_station\database\FIRST-LOGIN.txt` until it is changed. You must change it at
+   first login; the director's starting password is in the same place.
 4. Follow the **Getting started** checklist on the dashboard:
    set the fuel prices, record the opening tank stock and its cost, create staff accounts, and assign staff to shifts.
 
-Staff phones on the same Wi-Fi can open `http://<this-computer-IP>:8000`.
-`start.bat` prints the address.
+The station server answers this computer only: it is plain HTTP, so passwords could be read by
+anyone on the Wi-Fi. Staff phones use the HTTPS internet site. If phones must use this computer over
+the Wi-Fi, put an HTTPS front end (for example Caddy) in front of it - never start it with `HOST=0.0.0.0` alone.
 
 ## Training portal (practice)
 
-`start.bat` also opens the **training portal** at <http://localhost:8001> (on phones use `http://<this-computer-IP>:8001`).
+`start.bat` also opens the **training portal** at <http://localhost:8001> (this computer only; phones use the online training portal).
 You can start it on its own with `start-training.bat`.
 
 - It is **for staff only**; managers use the real system.
@@ -88,7 +91,7 @@ docker run -p 8000:8000 --env-file .env kigala-energies
 ```
 Set `DATABASE_URL` to PostgreSQL or MySQL. Set `SESSION_COOKIE_SECURE=true` behind HTTPS.
 
-**Option D: this PC as the station server.** Run `start.bat`. Staff use it over the local Wi-Fi.
+**Option D: this PC as the station server.** Run `start.bat`. It answers this computer only (plain HTTP); phones need Option A or B, or an HTTPS front end on this PC.
 
 ## Security
 

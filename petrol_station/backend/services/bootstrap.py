@@ -54,7 +54,9 @@ def _bootstrap():
     db.create_all()
     from .migrations import run_all
     run_all()
+    from .first_login import announce, forget_changed, starting_password
     if Station.query.first() is not None:
+        forget_changed()
         return False
     cfg = current_app.config
     for code, name, color in DEFAULT_FUELS:
@@ -67,10 +69,16 @@ def _bootstrap():
                              currency=cfg["DEFAULT_CURRENCY"], code="MAIN")
     manager = User(station_id=station.id, username=cfg["INITIAL_MANAGER_USERNAME"].lower(),
                    full_name="Station Manager", role="MANAGER", must_change_password=True)
-    manager.set_password(cfg["INITIAL_MANAGER_PASSWORD"])
+    manager_password, made = starting_password("INITIAL_MANAGER_PASSWORD")
+    manager.set_password(manager_password)
     db.session.add(manager)
     db.session.flush()
     db.session.add(UserStation(user_id=manager.id, station_id=station.id))
-    ensure_director(cfg["INITIAL_DIRECTOR_USERNAME"], cfg["INITIAL_DIRECTOR_PASSWORD"], station.id)
+    new = [("Manager", manager.username, manager_password)] if made else []
+    director_password, made = starting_password("INITIAL_DIRECTOR_PASSWORD")
+    director = ensure_director(cfg["INITIAL_DIRECTOR_USERNAME"], director_password, station.id)
+    if director is not None and made:
+        new.append(("Director", director.username, director_password))
     db.session.commit()
+    announce(new)
     return True

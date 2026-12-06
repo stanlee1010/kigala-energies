@@ -6,7 +6,8 @@
 Safe to run repeatedly: it does nothing if the station already exists.
 It creates: station, Petrol + Diesel, 3 starter pumps, 2,000 L low-stock
 thresholds, expense categories and the first manager account
-(MANAGER_USERNAME / MANAGER_PASSWORD from .env; default manager / ChangeMe123!).
+(MANAGER_USERNAME / MANAGER_PASSWORD from .env; without a password a random one is made and
+shown once in the window, and kept in database/FIRST-LOGIN.txt until it is changed).
 No sales, prices or stock are invented - the system only reports real entries.
 """
 import os

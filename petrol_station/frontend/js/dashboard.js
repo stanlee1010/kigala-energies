@@ -8,6 +8,7 @@ App.run(async () => {
   const ALERT_ICONS = {
     LOW_STOCK: "🛢️", STOCK_MISMATCH: "⚖️", METER_ERROR: "🔢", MISSING_SHIFT: "🕒", DEPOSIT_DIFFERENCE: "💵",
     REFILL_NOT_RECONCILED: "🚚", MISSING_STOCK_UPDATE: "🚚", FUEL_PRICE_UPDATE_REQUIRED: "⛽", MONTHLY_REVIEW_REQUIRED: "📊",
+    GOVERNMENT_PAYMENT_DUE: "🏛️", GOVERNMENT_PAYMENT_DEADLINE: "🏛️",
   };
   App.alertIcon = (t) => ALERT_ICONS[t] || "⚠️";
 
@@ -121,7 +122,8 @@ App.run(async () => {
     App.$("#pending").innerHTML =
       tile(p.shifts_to_review, "Shifts to review", "/manager/shifts.html?status=SUBMITTED") +
       tile(p.refills_to_approve, "Refills to approve", "/manager/refills.html?status=CONFIRMED") +
-      tile(p.expenses_to_approve, "Expenses to approve", "/manager/expenses.html?status=PENDING");
+      tile(p.expenses_to_approve, "Expenses to approve", "/manager/expenses.html?status=PENDING") +
+      tile(p.government_payments_due, "Government payments due", "/manager/government.html");
     const cp = d.period.current_period;
     App.$("#period-label").textContent = `${cp.label}: ${App.date(cp.start_date)} – ${App.date(cp.end_date)}`;
     App.$("#period-pl").innerHTML = plTable(d.period_to_date) + '<p class="small muted">Period to date. Periods start on the first Wednesday of each month.</p>';

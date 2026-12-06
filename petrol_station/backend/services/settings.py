@@ -29,11 +29,16 @@ DEFAULTS = {
     # The manager's choice of which warnings are urgent: JSON {alert_type: true/false}; types not
     # listed keep their usual urgency (services/alerts.py::WARNING_KINDS). Changed via /api/alerts/urgency.
     "urgent_warnings": "",
+    # The director is told when a manager's own approved expenses of one day, or a cash/fuel warning a
+    # manager closes, reach this amount (services/director_checks.py). Director only; managers never see it.
+    "director_check_amount": "200000",
 }
+# Settings only the director sees and changes (left out of what managers get).
+DIRECTOR_ONLY_KEYS = ("director_check_amount",)
 
 EDITABLE_KEYS = tuple(k for k in DEFAULTS
                       if k not in ("morning_start", "night_start", "training_clock", "training_fingerprint",
-                                   "urgent_warnings"))
+                                   "urgent_warnings") + DIRECTOR_ONLY_KEYS)
 
 
 def _cache():
@@ -63,6 +68,8 @@ def set_setting(station_id, key, value, user_id=None):
     if key not in DEFAULTS:
         raise ValueError(f"Unknown setting '{key}'")
     value = "" if value is None else str(value).strip()
+    if key == "currency":
+        value = value.upper()
     _validate(key, value)
     row = SystemSetting.query.filter_by(station_id=station_id, key=key).first()
     old = row.value if row else DEFAULTS[key]
@@ -88,6 +95,11 @@ def _validate(key, value):
             datetime.strptime(value, "%H:%M")
         except ValueError:
             raise ValueError(f"{key} must be in HH:MM format")
+    elif key == "currency":
+        # A 3-letter currency code (TZS, KES, USD...): it is shown on every page next to the amounts.
+        import re
+        if not re.fullmatch(r"[A-Z]{3}", value):
+            raise ValueError("Currency must be a 3-letter code in capitals, for example TZS")
     elif key == "urgent_warnings" and value:
         import json
         if not isinstance(json.loads(value), dict):
@@ -96,6 +108,10 @@ def _validate(key, value):
         datetime.strptime(value, "%Y-%m-%d")
     elif key == "training_clock" and value:
         datetime.fromisoformat(value)
-    elif key.endswith(("_litres", "_tolerance", "_pct")):
-        if float(value) < 0:
+    elif key.endswith(("_litres", "_tolerance", "_pct", "_amount")):
+        try:
+            number = float(value)
+        except ValueError:
+            raise ValueError(f"{key} must be a number") from None
+        if number < 0 or number != number or number == float("inf"):
             raise ValueError(f"{key} cannot be negative")

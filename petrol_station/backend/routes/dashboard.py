@@ -10,9 +10,11 @@ from ..models import Alert, Expense, FuelRefill, Shift, Station, StockThreshold,
 from ..services import audit
 from ..services.clock import now_local, paused_at, today_local
 from ..services.finance import chart_series, financial_summary
+from ..services.government import needs_attention
 from ..services.monitor import run_checks
 from ..services.periods import period_status
-from ..services.settings import EDITABLE_KEYS, get_settings, set_setting
+from ..services.director_checks import DIRECTOR_KINDS
+from ..services.settings import DIRECTOR_ONLY_KEYS, EDITABLE_KEYS, get_settings, set_setting
 from ..services.shifts import current_shift
 from ..services.stock import current_stock
 from ..services.cash import day_money
@@ -63,7 +65,8 @@ def manager_dashboard():
     for item in stock_items:
         item["minimum_litres"] = thresholds.get(item["fuel_type_id"])
         item["is_low"] = item["minimum_litres"] is not None and item["litres"] <= item["minimum_litres"]
-    open_alerts = Alert.query.filter_by(station_id=me.station_id, is_resolved=False).all()
+    open_alerts = (Alert.query.filter_by(station_id=me.station_id, is_resolved=False)
+                   .filter(Alert.alert_type.not_in(DIRECTOR_KINDS)).all())     # the director's own items
     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
     open_alerts.sort(key=lambda a: (order.get(a.severity, 9), -a.id))
     shift = current_shift(me.station_id)
@@ -85,6 +88,7 @@ def manager_dashboard():
             "shifts_to_review": Shift.query.filter_by(station_id=me.station_id, status="SUBMITTED").count(),
             "refills_to_approve": FuelRefill.query.filter_by(station_id=me.station_id, status="CONFIRMED").count(),
             "expenses_to_approve": Expense.query.filter_by(station_id=me.station_id, status="PENDING").count(),
+            "government_payments_due": needs_attention(me.station_id),
         },
     })
 
@@ -100,12 +104,20 @@ def charts():
         raise ApiError(str(exc))
 
 
+def _visible_settings(me):
+    """The station settings this person may see (the director's check amount is hidden from managers)."""
+    values = get_settings(me.station_id)
+    if me.is_director:
+        return values
+    return {k: v for k, v in values.items() if k not in DIRECTOR_ONLY_KEYS}
+
+
 @bp.get("/settings")
 @login_required
 def get_station_settings():
     me = current_user()
     station = db.session.get(Station, me.station_id)
-    return jsonify({"station": station.to_dict(), "settings": get_settings(me.station_id),
+    return jsonify({"station": station.to_dict(), "settings": _visible_settings(me),
                     "demo": bool(current_app.config.get("DEMO_MODE"))})
 
 
@@ -133,7 +145,7 @@ def update_settings():
             raise ApiError(str(exc))
         if old != new:
             changes_old[key], changes_new[key] = old, new
-    settings = get_settings(me.station_id)
+    settings = _visible_settings(me)
     if changes_new:
         audit.log(me.station_id, me.id, "MANAGER CHANGED SETTINGS", "system_settings", None, changes_old, changes_new)
     db.session.commit()

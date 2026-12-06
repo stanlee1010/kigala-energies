@@ -16,7 +16,7 @@ from ..auth import current_user, login_required, manager_required
 from ..calculations import money
 from ..extensions import db
 from ..models import Attachment, Expense, ExpenseCategory, Shift, ShiftStaff, User, utcnow
-from ..services import audit
+from ..services import audit, director_checks, receipts
 from ..services.clock import today_local
 from .common import (ApiError, body, check_unchanged, clean_text, date_field, decimal_field, get_or_404,
                      offline_note, optional_text, require_text, saved_at)
@@ -167,6 +167,7 @@ def create_expense():
         att = db.session.get(Attachment, expense.receipt_attachment_id)
         att.related_table, att.related_id = "expenses", expense.id
     audit.log(me.station_id, me.id, f"{me.role} RECORDED EXPENSE", "expenses", expense.id, new=audit.snapshot(expense))
+    director_checks.expense_saved(expense, me)
     db.session.commit()
     return jsonify({"expense": _expense_dict(expense, _names(me.station_id))}), 201
 
@@ -222,6 +223,7 @@ def _save_sheet(me, scope, lines, new_expense):
             created += 1
             audit.log(me.station_id, me.id, f"{me.role} RECORDED EXPENSE", "expenses", expense.id,
                       new=audit.snapshot(expense), reason=note)
+            director_checks.expense_saved(expense, me)
     removed = [e for i, e in mine.items() if i not in kept]
     for expense in removed:
         expense.status, expense.status_reason = "CANCELLED", "Removed from the expense sheet"
@@ -334,6 +336,7 @@ def update_expense(expense_id):
     old, new = audit.changed_fields(before, audit.snapshot(expense))
     audit.log(me.station_id, me.id, f"{me.role} EDITED EXPENSE", "expenses", expense.id, old, new,
               reason=optional_text(data, "reason", 500))
+    director_checks.expense_saved(expense, me)
     db.session.commit()
     return jsonify({"expense": _expense_dict(expense, _names(me.station_id))})
 
@@ -366,6 +369,7 @@ def change_status(expense_id, action):
         expense.approved_by, expense.approved_at = me.id, utcnow()
     audit.log(me.station_id, me.id, f"{me.role} {to_state} EXPENSE", "expenses", expense.id,
               {"status": old}, {"status": to_state}, reason=reason)
+    director_checks.expense_saved(expense, me)
     db.session.commit()
     return jsonify({"expense": _expense_dict(expense, _names(me.station_id))})
 
@@ -389,22 +393,30 @@ def upload():
     kind = sniff_file_type(head)
     if kind is None or kind != ALLOWED_EXTENSIONS[ext]:
         raise ApiError("That file is not a real PDF or photo. Please choose the receipt photo or PDF again.")
-    stored = f"{uuid.uuid4().hex}{ext}"          # random name: never the uploader's file name
     if current_app.config["VERCEL"] and current_app.config["DEMO_MODE"]:
         # The online training portal has no file storage: practise the expense without the photo.
         raise ApiError("Receipt photos are not kept in the training portal. Save the expense without the photo.")
+    content = file.read()
+    try:
+        # Limits per person per day and free disk space; photos re-saved without hidden details (audit S-05).
+        receipts.check_limits(me, len(content))
+        content, saved_kind = receipts.clean_photo(content, kind)
+    except receipts.ReceiptError as exc:
+        raise ApiError(exc.message, exc.status) from None
+    if saved_kind != kind:                       # an iPhone (HEIC) photo saved as JPEG
+        kind, ext = saved_kind, ".jpg"
+        original = f"{Path(original).stem or 'receipt'}.jpg"
+    stored = f"{uuid.uuid4().hex}{ext}"          # random name: never the uploader's file name
     if current_app.config["VERCEL"]:
         from vercel.blob import sync as blob
-        content = file.read()
         uploaded = blob.put_blob(f"receipts/{stored}", content, access="private",
                                  content_type=CONTENT_TYPES[kind])
-        stored, size_bytes = uploaded.pathname, len(content)
+        stored = uploaded.pathname
     else:
         folder = Path(current_app.config["UPLOAD_DIR"])
         folder.mkdir(parents=True, exist_ok=True)
-        path = folder / stored
-        file.save(path)
-        size_bytes = path.stat().st_size
+        (folder / stored).write_bytes(content)
+    size_bytes = len(content)
     att = Attachment(station_id=me.station_id, file_name=original, stored_name=stored,
                      content_type=CONTENT_TYPES[kind],    # decided by the server, never by the browser
                      size_bytes=size_bytes, uploaded_by=me.id)

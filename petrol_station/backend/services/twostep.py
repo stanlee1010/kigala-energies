@@ -20,6 +20,45 @@ def new_secret():
     return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
 
 
+# ---------------------------------------------------------------- keys kept encrypted (audit S-08)
+# With TWO_STEP_KEY set, the authenticator keys are stored encrypted, so a copy of the database alone
+# is not enough to make codes. Kept apart from SECRET_KEY: changing one never breaks the other.
+SEALED = "enc1:"
+
+
+class KeyUnavailable(RuntimeError):
+    """A stored key is encrypted but TWO_STEP_KEY is missing or different."""
+
+
+def _box():
+    from flask import current_app
+    value = current_app.config.get("TWO_STEP_KEY") or ""
+    if not value:
+        return None
+    from cryptography.fernet import Fernet
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(b"kigala two-step keys\0" + value.encode()).digest()))
+
+
+def seal(secret):
+    """The key as stored: encrypted when TWO_STEP_KEY is set, otherwise as it is."""
+    box = _box()
+    return SEALED + box.encrypt(secret.encode()).decode() if box else secret
+
+
+def unseal(stored):
+    """The key from its stored form (plain keys from before encryption still work)."""
+    if not stored or not stored.startswith(SEALED):
+        return stored
+    box = _box()
+    if box is None:
+        raise KeyUnavailable("TWO_STEP_KEY is not set, so 2-step login keys cannot be read")
+    from cryptography.fernet import InvalidToken
+    try:
+        return box.decrypt(stored[len(SEALED):].encode()).decode()
+    except InvalidToken:
+        raise KeyUnavailable("TWO_STEP_KEY is not the key the 2-step login keys were saved with") from None
+
+
 def code_at(secret, step):
     key = base64.b32decode(secret + "=" * (-len(secret) % 8))
     digest = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()

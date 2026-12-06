@@ -225,7 +225,11 @@ def test_only_real_pdfs_and_photos_can_be_uploaded(app, manager):
     assert _upload(manager, "evil.html", b"<script>alert(1)</script>").status_code == 400
     assert _upload(manager, "evil.png", b"<html><script>alert(1)</script></html>").status_code == 400  # fake photo
     assert _upload(manager, "tricky.pdf", b"\x89PNG\r\n\x1a\n0000").status_code == 400                # wrong type
-    ok = _upload(manager, "receipt.png", b"\x89PNG\r\n\x1a\n" + b"0" * 64)
+    assert _upload(manager, "broken.png", b"\x89PNG\r\n\x1a\n" + b"0" * 64).status_code == 400  # not a real photo
+    from PIL import Image
+    photo = io.BytesIO()
+    Image.new("RGB", (8, 8), (0, 128, 0)).save(photo, "PNG")
+    ok = _upload(manager, "receipt.png", photo.getvalue())
     assert ok.status_code == 201
     file = manager.get(f"/api/attachments/{ok.json['attachment']['id']}")
     assert file.mimetype == "image/png" and "sandbox" in file.headers["Content-Security-Policy"]

@@ -71,13 +71,15 @@
     if (copyAt !== null) { App.offlineCopyAt = copyAt; renderOfflineBar(); }
     let payload = null;
     try { payload = await res.json(); } catch (e) { /* non-JSON */ }
-    if (res.status === 403 && payload && payload.must_change_password && !location.pathname.endsWith("/change-password.html")) {
+    if (res.status === 403 && payload && (payload.must_change_password || payload.must_set_up_two_step)
+        && !location.pathname.endsWith("/change-password.html")) {
       location.href = "/change-password.html";      // a temporary password: the server allows nothing else
       throw new Error("Please log in");
     }
     if (res.status === 401 && !opts.allow401) {
       App.forgetBoot();
-      location.href = "/login.html?next=" + encodeURIComponent(location.pathname + location.search);
+      const idle = payload && payload.idle ? "idle=1&" : "";        // logged out after time without use
+      location.href = "/login.html?" + idle + "next=" + encodeURIComponent(location.pathname + location.search);
       throw new Error("Please log in");
     }
     if (!res.ok) {
@@ -233,7 +235,7 @@
     // Whole shillings for large amounts keeps figures readable; small amounts (prices) keep cents.
     const n = Number(v);
     const s = (Math.abs(n) >= 1000 ? NF0 : NF2).format(n);
-    return withCurrency ? `${App.settings.currency} ${s}` : s;
+    return withCurrency ? `${App.esc(App.settings.currency)} ${s}` : s;
   };
   App.litres = (v) => (v === null || v === undefined || v === "" ? "—" : `${NF2.format(Number(v))} L`);
   App.date = (v) => {
@@ -552,6 +554,7 @@
       ["/manager/refills.html", "🚚", "Refills"],
       ["/manager/expenses.html", "🧾", "Expenses"],
       ["/manager/salaries.html", "💵", "Salaries"],
+      ["/manager/government.html", "🏛️", "Government Payments"],
       ["/manager/reports.html", "📑", "Reports"],
       ["/manager/audit.html", "🔍", "Audit Log"],
       ["/manager/settings.html", "⚙️", "Settings"],
@@ -560,6 +563,7 @@
       ["/director/index.html", "📊", "Sales & Profit"],
       ["/director/managers.html", "🧑‍💼", "Managers"],
       ["/director/stations.html", "📍", "Stations"],
+      ["/director/oversight.html", "🔎", "Oversight", "checks"],
     ],
     STAFF: [
       ["/staff/index.html", "🕒", "My Shift"],
@@ -799,6 +803,36 @@
     } catch (e) { /* ignore */ }
   };
 
+  /** The director's menu counter: things a manager did that the director should check (Oversight). */
+  App.refreshCheckCount = async function () {
+    if (!App.user || App.user.role !== "DIRECTOR") return;
+    try {
+      const res = await App.get("/api/director/to-check");
+      const el = App.$('[data-counter="checks"]');
+      if (el) {
+        el.textContent = res.count;
+        el.classList.toggle("hidden", !res.count);
+      }
+      try { sessionStorage.setItem("kigala.checks", JSON.stringify({ n: res.count, urgent: true })); } catch (e) { /* ignore */ }
+    } catch (e) { /* ignore */ }
+  };
+
+  /* Managers and the director are logged out after 30 minutes without use (server: IDLE_MINUTES).
+     Typing, clicking or scrolling counts as use even when nothing is sent, so filling in a long form
+     never ends the session: while the page is being used, the server is told every few minutes. */
+  function watchUse() {
+    if (App.demo) return;
+    let used = false;
+    const mark = () => { used = true; };
+    ["keydown", "pointerdown", "input", "scroll", "touchstart"].forEach((name) =>
+      document.addEventListener(name, mark, { passive: true, capture: true }));
+    setInterval(() => {
+      if (!used || document.hidden) return;
+      used = false;
+      App.get("/api/auth/me").catch(() => null);
+    }, 4 * 60 * 1000);
+  }
+
   /* ------------------------------------------ first-Wednesday price review */
 
   App.showPriceReview = function (status, onDone) {
@@ -884,7 +918,8 @@
     }
     App.user = me.user;
     const onPasswordPage = location.pathname.endsWith("/change-password.html");
-    if (App.user.must_change_password && !onPasswordPage) {
+    // A temporary password, or 2-step login required but not on yet: only the Change password page works.
+    if ((App.user.must_change_password || App.user.two_step_required) && !onPasswordPage) {
       location.href = "/change-password.html";
       return new Promise(() => {});
     }
@@ -925,6 +960,8 @@
       renderOfflineBar();
       App.flushOutbox();
       setInterval(() => { if (readBox().length) App.flushOutbox(); }, 30000);
+      if (App.user.role === "MANAGER" || App.user.role === "DIRECTOR") watchUse();
+      if (App.user.role === "DIRECTOR" && !onPasswordPage) App.refreshCheckCount();
       if (App.user.role === "MANAGER") {
         App.refreshAlertCount();
         if (!onPasswordPage) managerPrompts();
@@ -944,7 +981,9 @@
     try { sessionStorage.setItem(BOOT, JSON.stringify({ me, s, at: Date.now() })); } catch (e) { /* ignore */ }
   }
   /** Forget it when the person or station changes (log in, log out, switch station). */
-  App.forgetBoot = () => { try { sessionStorage.removeItem(BOOT); sessionStorage.removeItem("kigala.alerts"); } catch (e) { /* ignore */ } };
+  App.forgetBoot = () => {
+    try { [BOOT, "kigala.alerts", "kigala.checks"].forEach((k) => sessionStorage.removeItem(k)); } catch (e) { /* ignore */ }
+  };
   // Only what the page is drawn from (not times like "last login", which change on their own).
   const bootKey = (me, s) => JSON.stringify([
     ["id", "role", "full_name", "username", "station_id", "must_change_password", "is_active", "stations"].map((k) => me.user[k]),

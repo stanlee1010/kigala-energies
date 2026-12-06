@@ -3,10 +3,14 @@ App.run(async () => {
   await App.init({ role: "MANAGER", title: "Warnings" });
   const page = App.$("#page");
   const ICONS = { LOW_STOCK: "🛢️", STOCK_MISMATCH: "⚖️", METER_ERROR: "🔢", MISSING_SHIFT: "🕒", DEPOSIT_DIFFERENCE: "💵",
-    REFILL_NOT_RECONCILED: "🚚", MISSING_STOCK_UPDATE: "🚚", FUEL_PRICE_UPDATE_REQUIRED: "⛽", MONTHLY_REVIEW_REQUIRED: "📊" };
+    REFILL_NOT_RECONCILED: "🚚", MISSING_STOCK_UPDATE: "🚚", FUEL_PRICE_UPDATE_REQUIRED: "⛽", MONTHLY_REVIEW_REQUIRED: "📊",
+    GOVERNMENT_PAYMENT_DUE: "🏛️", GOVERNMENT_PAYMENT_DEADLINE: "🏛️" };
   const LINKS = { LOW_STOCK: "/manager/stock.html", STOCK_MISMATCH: "/manager/shifts.html?shift=", METER_ERROR: "/manager/shifts.html?shift=",
     MISSING_SHIFT: "/manager/shifts.html?shift=", DEPOSIT_DIFFERENCE: "/manager/shifts.html?shift=", REFILL_NOT_RECONCILED: "/manager/shifts.html?shift=",
-    MISSING_STOCK_UPDATE: "/manager/shifts.html?shift=", FUEL_PRICE_UPDATE_REQUIRED: "/manager/prices.html", MONTHLY_REVIEW_REQUIRED: "/dashboard.html" };
+    MISSING_STOCK_UPDATE: "/manager/shifts.html?shift=", FUEL_PRICE_UPDATE_REQUIRED: "/manager/prices.html", MONTHLY_REVIEW_REQUIRED: "/dashboard.html",
+    GOVERNMENT_PAYMENT_DUE: "/manager/government.html", GOVERNMENT_PAYMENT_DEADLINE: "/manager/government.html" };
+  // Cleared only by doing the job: the price review, or marking the government payment paid.
+  const NOT_DISMISSIBLE = ["FUEL_PRICE_UPDATE_REQUIRED", "GOVERNMENT_PAYMENT_DUE", "GOVERNMENT_PAYMENT_DEADLINE"];
 
   page.innerHTML = `
     <div class="page-head"><div><h1>Warnings</h1><p>Condition warnings (low stock, unreconciled refills) clear automatically once fixed.</p></div></div>
@@ -27,7 +31,7 @@ App.run(async () => {
             ${a.is_resolved ? ` · Resolved ${App.datetime(a.resolved_at)} by ${App.esc(a.resolved_by_name || "system")}: ${App.esc(a.resolution_note || "")}` : ""}</div>
           <div class="row" style="margin-top:.4rem">
             ${link && !(link.endsWith("=")) ? `<a class="btn btn--sm" href="${link}">Go to issue</a>` : ""}
-            ${!a.is_resolved && a.alert_type !== "FUEL_PRICE_UPDATE_REQUIRED" ? `<button class="btn btn--sm btn--primary" data-resolve="${a.id}">Mark resolved</button>` : ""}
+            ${!a.is_resolved && !NOT_DISMISSIBLE.includes(a.alert_type) ? `<button class="btn btn--sm btn--primary" data-resolve="${a.id}">Mark resolved</button>` : ""}
           </div>
         </div></div>`;
     }).join("") || `<div class="empty">${resolved === "0" ? "✅ No open warnings." : "No resolved warnings yet."}</div>`;

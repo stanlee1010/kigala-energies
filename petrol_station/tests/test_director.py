@@ -59,7 +59,7 @@ def test_director_adds_station_and_manager_with_two_stations(app, manager):
     assert manager_id
 
 
-def test_director_sees_sales_and_profit_per_location_or_all(app, manager):
+def test_director_sees_sales_and_profit_per_location_or_all(app, manager, daytime):
     d = director(app)
     mbezi = d.post("/api/director/stations", json={"name": "Kigala Mbezi"}).json["station"]
     fuels = {f["code"]: f["id"] for f in manager.get("/api/fuel-types").json["fuel_types"]}

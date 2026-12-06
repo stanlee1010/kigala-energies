@@ -66,6 +66,7 @@ class UserSession(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     created_at = db.Column(db.DateTime, nullable=False)          # UTC
     ended_at = db.Column(db.DateTime)                            # UTC; set at logout
+    last_seen_at = db.Column(db.DateTime)                        # UTC; last time the person used the system
 
 
 class TwoStepLogin(db.Model):
@@ -78,6 +79,6 @@ class TwoStepLogin(db.Model):
     __tablename__ = "two_step_logins"
 
     user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    secret = db.Column(db.String(64), nullable=False)
+    secret = db.Column(db.String(255), nullable=False)          # encrypted with TWO_STEP_KEY when set
     enabled_at = db.Column(db.DateTime)                          # UTC
     last_step = db.Column(db.BigInteger)

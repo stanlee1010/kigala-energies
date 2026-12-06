@@ -1,6 +1,6 @@
 @echo off
 REM Double-click to start the Kigala Energies station system.
-REM Staff phones on the same Wi-Fi open http://<this-computer-IP>:8000
+REM This computer only (plain HTTP). Phones use the HTTPS internet site (security audit F-08).
 cd /d "%~dp0petrol_station"
 if not exist "..\.venv\Scripts\python.exe" (
   echo Creating Python environment...
@@ -12,7 +12,7 @@ start "Training portal (practice)" cmd /c "%~dp0start-training.bat"
 echo.
 echo  REAL station system:   http://localhost:8000
 echo  Training portal:       http://localhost:8001  (practice only)
-for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4"') do echo  Phones on the same network: http:%%a:8000  (training: port 8001)
+echo  Phones and other computers: use the station's HTTPS internet site.
 echo.
 REM Open the website in the default browser a few seconds after the server starts.
 start "" cmd /c "timeout /t 5 >nul & start http://localhost:8000"

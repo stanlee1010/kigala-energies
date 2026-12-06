@@ -10,7 +10,7 @@
    - Saves are never handled here: the page keeps them in its outbox (see app.js).
    Works on HTTPS (and on localhost); browsers do not allow it on plain http://<ip>.
    ========================================================================== */
-const VERSION = "v4";
+const VERSION = "v5";   // v5: drops API copies saved before the security fixes (salaries, users, audit...)
 const API = `api-${VERSION}`;
 const META = `meta-${VERSION}`;   // which saved copy of the site is in use, and its version
 // Every page of the system, so each opens at once even the first time (tests/test_site_basics.py
@@ -18,20 +18,20 @@ const META = `meta-${VERSION}`;   // which saved copy of the site is in use, and
 const PRECACHE = [
   "/login.html", "/change-password.html", "/404.html", "/privacy.html", "/index.html", "/dashboard.html",
   "/staff/index.html", "/staff/records.html", "/staff/refill.html", "/staff/salary.html",
-  "/manager/alerts.html", "/manager/salaries.html", "/manager/audit.html", "/manager/capital.html", "/manager/expenses.html",
+  "/manager/alerts.html", "/manager/salaries.html", "/manager/government.html", "/manager/audit.html", "/manager/capital.html", "/manager/expenses.html",
   "/manager/prices.html", "/manager/pumps.html", "/manager/refills.html", "/manager/reports.html",
   "/manager/settings.html", "/manager/shifts.html", "/manager/staff.html", "/manager/stock.html",
-  "/director/index.html", "/director/managers.html", "/director/stations.html",
+  "/director/index.html", "/director/managers.html", "/director/stations.html", "/director/oversight.html",
   "/css/style.css", "/css/forms.css", "/css/dashboard.css",
   "/js/app.js", "/js/validation.js", "/js/dashboard.js",
   "/js/pages/login.js", "/js/pages/change-password.js", "/js/pages/index.js",
   "/js/pages/staff-shift.js", "/js/pages/staff-records.js", "/js/pages/staff-refill.js", "/js/pages/staff-salary.js",
-  "/js/pages/manager-salaries.js",
+  "/js/pages/manager-salaries.js", "/js/pages/manager-government.js",
   "/js/pages/manager-alerts.js", "/js/pages/manager-audit.js", "/js/pages/manager-capital.js",
   "/js/pages/manager-expenses.js", "/js/pages/manager-prices.js", "/js/pages/manager-pumps.js",
   "/js/pages/manager-refills.js", "/js/pages/manager-reports.js", "/js/pages/manager-settings.js",
   "/js/pages/manager-shifts.js", "/js/pages/manager-staff.js", "/js/pages/manager-stock.js",
-  "/js/pages/director-dashboard.js", "/js/pages/director-managers.js", "/js/pages/director-stations.js",
+  "/js/pages/director-dashboard.js", "/js/pages/director-managers.js", "/js/pages/director-stations.js", "/js/pages/director-oversight.js",
   "/speculation-rules.json",
   "/img/logo.png", "/img/logo-mark.png", "/img/login-bg.png", "/img/favicon.png",
   "/manifest.webmanifest", "/img/icon-192.png", "/img/icon-512.png", "/img/apple-touch-icon.png",
@@ -134,6 +134,9 @@ async function networkFirst(request, ms) {
   try {
     const response = await Promise.race([fetch(request), timeout(ms)]);
     checkVersion(response.headers.get("X-App-Version"));
+    // Logged out or the session ran out: copies saved during it must not stay readable on this
+    // device (a shared computer or phone). Security audit S-06.
+    if (response.status === 401) { await caches.delete(API); return response; }
     if (response.ok && response.type === "basic") {
       // Keep the time it was saved, so the page can say how old an offline copy is.
       const headers = new Headers(response.headers);
@@ -160,8 +163,9 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname === "/healthz") return;
   if (url.pathname.startsWith("/api/")) {
     // Files, training and the clock are never kept: an old saved time would make the clock wrong.
-    // Salaries are private: never left on the device either.
-    if (/^\/api\/(attachments|reports|demo|time|salaries|salary-advances|staff\/my-salary)/.test(url.pathname)) return;
+    // Private figures are never left on the device either: salaries, capital/profit, staff details,
+    // the audit log, government payments and the director's all-station figures (audit S-06).
+    if (/^\/api\/(attachments|reports|demo|time|salaries|salary-advances|staff\/my-salary|capital|users|audit|government-payments|director)/.test(url.pathname)) return;
     event.respondWith(networkFirst(request, 8000));
   } else {
     event.respondWith(savedFirst(request));

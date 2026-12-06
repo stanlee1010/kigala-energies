@@ -179,11 +179,14 @@ def upgrade_004_directors_and_locations():
         from flask import current_app
         from .stations import ensure_director, ensure_manager_access
         ensure_manager_access()
-        created = ensure_director(current_app.config["INITIAL_DIRECTOR_USERNAME"],
-                                  current_app.config["INITIAL_DIRECTOR_PASSWORD"], first.id)
+        from .first_login import announce, starting_password
+        password, made = starting_password("INITIAL_DIRECTOR_PASSWORD")
+        created = ensure_director(current_app.config["INITIAL_DIRECTOR_USERNAME"], password, first.id)
         if created:
             log.warning("Created director account '%s' - change the password at first login.", created.username)
     db.session.commit()
+    if first is not None and created and made:
+        announce([("Director", created.username, password)])
 
 
 def upgrade_005_staff_per_shift():
@@ -196,9 +199,65 @@ def upgrade_005_staff_per_shift():
     log.warning("Database upgraded: people per shift")
 
 
+def upgrade_006_two_step_keys():
+    """Encrypted 2-step login keys (security audit S-08) are longer than the plain 32-letter ones:
+    widen the column (SQLite does not enforce lengths), then encrypt keys stored before TWO_STEP_KEY."""
+    from flask import current_app
+    from ..models import TwoStepLogin
+    from .twostep import SEALED, seal
+    inspector = inspect(db.engine)
+    if "two_step_logins" not in inspector.get_table_names():
+        return
+    column = next(c for c in inspector.get_columns("two_step_logins") if c["name"] == "secret")
+    length = getattr(column["type"], "length", None)
+    dialect = db.engine.dialect.name
+    if length is not None and length < 255 and dialect in ("postgresql", "mysql"):
+        with db.engine.begin() as conn:
+            if dialect == "postgresql":
+                conn.exec_driver_sql("ALTER TABLE two_step_logins ALTER COLUMN secret TYPE VARCHAR(255)")
+            else:
+                conn.exec_driver_sql("ALTER TABLE two_step_logins MODIFY secret VARCHAR(255) NOT NULL")
+        log.warning("Database upgraded: room for encrypted 2-step login keys")
+    if not current_app.config.get("TWO_STEP_KEY"):
+        return
+    plain = TwoStepLogin.query.filter(~TwoStepLogin.secret.startswith(SEALED)).all()
+    for row in plain:
+        row.secret = seal(row.secret)
+    if plain:
+        db.session.commit()
+        log.warning("Encrypted %s 2-step login key(s) with TWO_STEP_KEY", len(plain))
+
+
+def upgrade_007_always_urgent_warnings():
+    """Open warnings of a kind that is now always urgent (services/alerts.py) become urgent too."""
+    from ..models import Alert
+    from .alerts import ALWAYS_URGENT
+    changed = (Alert.query.filter(Alert.alert_type.in_(sorted(ALWAYS_URGENT)), Alert.is_resolved.is_(False),
+                                  Alert.severity != "CRITICAL")
+               .update({"severity": "CRITICAL"}, synchronize_session=False))
+    if changed:
+        db.session.commit()
+        log.warning("%s open warning(s) marked urgent (money and fuel warnings are always urgent)", changed)
+
+
+def upgrade_008_session_last_use():
+    """When each login was last used: managers and the director are logged out after IDLE_MINUTES
+    without use (the owner's choice, Dec 2026)."""
+    inspector = inspect(db.engine)
+    if "user_sessions" not in inspector.get_table_names() or "last_seen_at" in _columns(inspector, "user_sessions"):
+        return
+    kind = "DATETIME" if db.engine.dialect.name in ("sqlite", "mysql") else "TIMESTAMP"
+    with db.engine.begin() as conn:
+        conn.exec_driver_sql(f"ALTER TABLE user_sessions ADD COLUMN last_seen_at {kind}")
+    log.warning("Database upgraded: logout after time without use")
+
+
 def run_all():
     # New columns on shift_definitions first: the other upgrades read shift types through the model.
     upgrade_005_staff_per_shift()
     upgrade_002_shift_definitions()
     upgrade_003_tanks()
     upgrade_004_directors_and_locations()
+    upgrade_006_two_step_keys()
+    upgrade_007_always_urgent_warnings()
+    upgrade_008_session_last_use()

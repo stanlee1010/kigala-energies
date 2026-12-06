@@ -6,7 +6,7 @@ worker's location. Managers themselves are added or removed by the director
 """
 import re
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify
 
 from ..auth import current_user, manager_required
 from ..auth.routes import forget_failures
@@ -15,7 +15,7 @@ from ..models import AuditLog, Shift, ShiftDefinition, ShiftStaff, Station, User
 from ..services import audit, roster
 from ..services.clock import today_local
 from ..services.stations import accessible_station_ids
-from .common import ApiError, body, get_or_404, optional_email, optional_phone, optional_text, require_text, validate_password
+from .common import ApiError, body, get_or_404, limit_arg, optional_email, optional_phone, optional_text, require_text, validate_password
 
 bp = Blueprint("users", __name__, url_prefix="/api/users")
 
@@ -201,7 +201,7 @@ def reset_password(user_id):
 def user_activity(user_id):
     me = current_user()
     user = _staff_member(me, user_id)
-    limit = min(int(request.args.get("limit", 100)), 500)
+    limit = limit_arg(100, 500)
     logs = (AuditLog.query.filter(AuditLog.user_id == user.id, AuditLog.station_id.in_(accessible_station_ids(me)))
             .order_by(AuditLog.created_at.desc()).limit(limit).all())
     shifts = (db.session.query(Shift).join(ShiftStaff, ShiftStaff.shift_id == Shift.id)

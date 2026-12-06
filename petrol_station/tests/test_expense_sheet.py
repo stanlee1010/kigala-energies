@@ -118,7 +118,7 @@ def _submit(app, sid):
         db.session.commit()
 
 
-def test_my_records_cannot_change_a_submitted_shifts_expenses(app, manager):
+def test_my_records_cannot_change_a_submitted_shifts_expenses(app, manager, daytime):
     asha, sid = _open_shift(app, manager)
     asha.put(f"/api/shifts/{sid}/expenses", json={"lines": [{"name": "Umeme", "amount": "1000"}]})
     _submit(app, sid)

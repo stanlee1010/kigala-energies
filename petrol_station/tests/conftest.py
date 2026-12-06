@@ -56,3 +56,29 @@ def login(app, username, password, first_login=False):
 @pytest.fixture()
 def manager(app):
     return login(app, "manager", "ChangeMe123!")
+
+
+def business_clock_at(monkeypatch, hour, minute=0):
+    """Set the business clock (services/clock.py) to today at hour:minute station time, so a test does
+    not depend on when it runs. A night shift belongs to the day it started, so between midnight and
+    its end "today" has no sales yet: tests about today's figures run in the daytime."""
+    from datetime import datetime as real_datetime
+    from zoneinfo import ZoneInfo
+
+    from backend.services import clock
+    tz = ZoneInfo("Africa/Dar_es_Salaam")                      # the test station's time zone
+    at = real_datetime.now(tz).replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+    class FixedClock(real_datetime):
+        @classmethod
+        def now(cls, zone=None):
+            return at.astimezone(zone) if zone is not None else at.replace(tzinfo=None)
+
+    monkeypatch.setattr(clock, "datetime", FixedClock)
+    return at.replace(tzinfo=None)
+
+
+@pytest.fixture()
+def daytime(monkeypatch):
+    """The business clock at 10:00 today (station time)."""
+    return business_clock_at(monkeypatch, 10)
