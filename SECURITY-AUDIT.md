@@ -21,12 +21,12 @@ later change cannot quietly undo the fix.
 |---|---|---|---|
 | S-01 | A manager could hide cash or stock losses from the director | High | Fixed |
 | S-02 | Known starting passwords and a weak secret key | High | Fixed |
-| S-03 | 2-step login optional for the director and managers | High | Fixed in code; switched on by `REQUIRE_TWO_STEP=true` |
+| S-03 | 2-step login optional for the director and managers | High | Fixed; required online since 6 Dec 2026 |
 | S-04 | No automatic backup of the station database | High | Fixed; nightly task registered |
 | S-05 | Unlimited receipt uploads could fill the disk | Medium | Fixed |
 | S-06 | Manager data left in the browser on shared computers | Medium | Fixed |
 | S-07 | Unlimited password guessing behind a stolen session | Low to medium | Fixed |
-| S-08 | 2-step keys stored unencrypted | Low | Fixed in code; needs `TWO_STEP_KEY` |
+| S-08 | 2-step keys stored unencrypted | Low | Fixed; `TWO_STEP_KEY` set online since 6 Dec 2026 |
 | S-09 | Currency setting shown as HTML | Low | Fixed |
 | S-10 | A negative `limit` loaded the whole audit log | Low | Fixed |
 | S-11 | Station server offered over Wi-Fi without HTTPS | Low | Fixed |
@@ -67,7 +67,7 @@ warnings "not urgent". The director saw only profit totals.
     directly in the database.
   - Limits: someone who knows the method could recompute every fingerprint, and removing the
     newest entries with their seals leaves no trace. That is why the check shows the last sealed
-    entry, and why the online database should also refuse changes to the log (see "Still to do").
+    entry, and why the online database refuses changes to the log (see "Online audit log guard").
 
 ### S-02: known passwords and weak keys
 
@@ -210,46 +210,78 @@ If `TWO_STEP_KEY` is lost or changed, everyone's 2-step login must be reset.
 | Online settings checked before deploying | Approved |
 | Nightly backup | This computer, F:\KigalaBackups for now |
 | Disk encryption (Device encryption) | Not now |
-| Lock the online audit log | Approved |
+| Lock the online audit log | Approved; done with a database guard, because the REVOKE alone does not stop edits on Neon |
 | Saving the work | Branch and pull request; merge after the online settings are checked |
 
-### Still to do by the owner
+### Done on 6 Dec 2026
 
-These need access to the Vercel project and the Neon database.
+- **Live site settings (Vercel, Production):**
+  - new random `SECRET_KEY`, `MANAGER_PASSWORD` and `DIRECTOR_PASSWORD`;
+  - `TWO_STEP_KEY` added;
+  - `REQUIRE_TWO_STEP=true`.
+  - Everyone was logged out once. Managers and the director set up an authenticator app at their
+    next login.
+- **`TWO_STEP_KEY`** is not marked Sensitive, so it can be viewed in Vercel and a copy kept in a
+  password manager. If it is lost or changed, everyone's 2-step login must be reset.
+- **Training site settings:** new random `SECRET_KEY`, `MANAGER_PASSWORD` and `DIRECTOR_PASSWORD`.
+- **Deploys:** both sites were deployed from `main` after the pull request was merged.
+- **Backup:** a nightly backup task on the owner's computer, at 02:30, to `F:\KigalaBackups`. It
+  saves the station database whenever one is on that computer.
+- **Audit log:** the online audit log guard below was added.
 
-**1. Before merging the pull request (the site deploys from `main`), on Vercel go to Project →
-Settings → Environment Variables (Production) and check or set:**
-
-| Variable | What it needs |
-|---|---|
-| `SECRET_KEY` | At least 32 random characters. Changing it logs everyone out once. |
-| `MANAGER_PASSWORD`, `DIRECTOR_PASSWORD` | Not `ChangeMe123!` or `Director123!`, or empty. These only matter for a new database. |
-| `TWO_STEP_KEY` | New: at least 32 random characters. Keep a copy in a password manager. |
-| `REQUIRE_TWO_STEP` | New: `true` |
-
-Make each random value on your own computer, so it never appears anywhere else:
+When a new random value is needed, make it on your own computer so it never appears anywhere else:
 
 ```
 python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Turn on your own 2-step login (Change password page) before `REQUIRE_TWO_STEP` takes effect.
+### Online audit log guard (Neon)
 
-**2. After the update is deployed**, run this once in Neon's SQL Editor. It stops the app's own
-database account from changing or deleting the audit log, so not even a bug or a break-in through
-the app can erase history. Replace the role name if your connection string uses another user:
+**Why the REVOKE is not enough.**
+- On Neon, the app's database account (`neondb_owner`) belongs to `neon_superuser`.
+- `neon_superuser` holds PostgreSQL's built-in `pg_write_all_data` role.
+- That role can update and delete rows in every table, whatever the table's own permissions say.
+- So `REVOKE UPDATE, DELETE` alone has no effect there. It does stop `TRUNCATE`.
+
+**The guard.** The live database has a guard (trigger) on both tables. It refuses any edit, delete
+or emptying, whoever runs it. Run the same commands in Neon's SQL Editor on any new or rebuilt
+online database:
 
 ```sql
 REVOKE UPDATE, DELETE, TRUNCATE ON audit_logs, audit_seals FROM neondb_owner;
+
+CREATE OR REPLACE FUNCTION audit_is_add_only() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'The audit log is add-only: % on % is not allowed (security review S-01)', TG_OP, TG_TABLE_NAME
+    USING ERRCODE = 'insufficient_privilege';
+END
+$$;
+CREATE TRIGGER audit_logs_add_only BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_logs
+  FOR EACH STATEMENT EXECUTE FUNCTION audit_is_add_only();
+CREATE TRIGGER audit_seals_add_only BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_seals
+  FOR EACH STATEMENT EXECUTE FUNCTION audit_is_add_only();
 ```
 
-To check it worked, this should fail with "permission denied" (it changes nothing):
+**Check.** This must fail with "The audit log is add-only". It changes nothing:
 
 ```sql
 UPDATE audit_logs SET reason = reason WHERE id = 0;
 ```
 
-**3. Later:**
+**Effect on the app.** None: the app only adds and reads audit entries.
+
+**Limit and undo.** The table owner can remove the guard, and that is also how to undo it:
+
+```sql
+DROP TRIGGER audit_logs_add_only ON audit_logs;
+DROP TRIGGER audit_seals_add_only ON audit_seals;
+```
+
+Removing it is a deliberate step, and the fingerprint check would still show entries changed
+afterwards.
+
+### Still to do by the owner
+
 - Move the backups off drive F: (USB drive or cloud folder).
 - Turn on Device encryption when convenient.
 - Practise restoring a backup once a month.
