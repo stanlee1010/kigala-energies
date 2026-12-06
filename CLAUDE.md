@@ -62,6 +62,11 @@ Deploy it from `petrol_station/` with `VERCEL_PROJECT_ID` set to that project.
     `user_stations`; `users.station_id` = the station being worked on, switched via `POST /api/auth/station`),
     DIRECTOR (all stations; read-only sales/profit dashboard + adds/removes managers and stations in
     `routes/director.py`). Managers create STAFF only. Access checks live in `services/stations.py`.
+11. Speed online (each database query is a trip over the network): never run the station checks inside
+    another request (pages send `POST /api/checks` once shown; `monitor.run_checks_if_due` runs them at
+    most once a minute for every copy of the app). In list routes build the reply before
+    `db.session.commit()` (a commit forgets loaded rows, so serialising afterwards reloads them one by
+    one), and fetch per-row totals for all rows in one grouped query. `tests/test_speed.py` counts queries.
 
 ## Requirement → code map
 

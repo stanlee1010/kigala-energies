@@ -397,6 +397,11 @@ body:has(#offline-bar) { padding-bottom: 6rem; }   /* the bar must never cover t
 
 /* No flicker: a page's content appears in one go once its first data has loaded (App.run in app.js);
    until then a thin bar under the header shows it is loading. */
+/* Opening another page: Chrome and Edge fade from the old page to the new one instead of flashing. */
+@view-transition { navigation: auto; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
 .shell:not(.is-ready) .content { visibility: hidden; }
 .shell.is-ready .content { animation: content-in .14s ease-out; }
 @keyframes content-in { from { opacity: 0; } to { opacity: 1; } }

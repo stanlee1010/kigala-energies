@@ -226,12 +226,23 @@ def shift_detail(shift, viewer):
     return data
 
 
-def _shift_summary(shift, names):
-    total = (db.session.query(db.func.coalesce(db.func.sum(PumpReading.revenue), 0))
-             .filter(PumpReading.shift_id == shift.id).scalar())
-    litres = (db.session.query(db.func.coalesce(db.func.sum(PumpReading.fuel_sold), 0))
-              .filter(PumpReading.shift_id == shift.id).scalar())
-    deposit = ShiftDeposit.query.filter_by(shift_id=shift.id).first()
+def _shift_totals(shift_ids):
+    """Money and litres sold, and the deposit, of many shifts at once (two queries, not three per shift)."""
+    if not shift_ids:
+        return {}, {}
+    sales = {sid: (total, litres) for sid, total, litres in (
+        db.session.query(PumpReading.shift_id, db.func.coalesce(db.func.sum(PumpReading.revenue), 0),
+                         db.func.coalesce(db.func.sum(PumpReading.fuel_sold), 0))
+        .filter(PumpReading.shift_id.in_(shift_ids)).group_by(PumpReading.shift_id))}
+    deposits = {}
+    for deposit in ShiftDeposit.query.filter(ShiftDeposit.shift_id.in_(shift_ids)).order_by(ShiftDeposit.id.desc()):
+        deposits[deposit.shift_id] = deposit          # the first one saved, if there are several
+    return sales, deposits
+
+
+def _shift_summary(shift, names, sales, deposits):
+    total, litres = sales.get(shift.id, (0, 0))
+    deposit = deposits.get(shift.id)
     data = shift.to_dict()
     data.update(label=shift.label, staff=[names.get(a.user_id, "?") for a in shift.staff],
                 expected_money=money(total), total_litres=D(litres, ZERO),
@@ -257,9 +268,12 @@ def list_shifts():
     shifts = q.order_by(Shift.shift_date.desc(), Shift.sequence.desc()).all()
     names = {u.id: u.full_name for u in User.query}
     cur = current_shift(me.station_id)
+    sales, deposits = _shift_totals([s.id for s in shifts])
+    # Built before saving: a commit forgets every row already loaded (each shift would load again).
+    result = {"shifts": [_shift_summary(s, names, sales, deposits) for s in shifts], "current_shift_id": cur.id,
+              "start": start, "end": end}
     db.session.commit()
-    return jsonify({"shifts": [_shift_summary(s, names) for s in shifts], "current_shift_id": cur.id,
-                    "start": start, "end": end})
+    return jsonify(result)
 
 
 @bp.post("/shifts/generate")

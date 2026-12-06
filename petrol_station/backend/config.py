@@ -122,11 +122,9 @@ class Config:
     # Station computer: uploads stop while less than this much disk space is free.
     MIN_FREE_DISK_MB = int(os.environ.get("MIN_FREE_DISK_MB", "1024"))
 
-    # Background monitor (shift generation, first-Wednesday detection, alerts).
+    # Background monitor (shift generation, first-Wednesday detection, alerts). Online (Vercel) there
+    # is no background thread: each page asks for the checks once it is shown (POST /api/checks).
     SCHEDULER_ENABLED = _bool("SCHEDULER_ENABLED", not VERCEL)
-    # Serverless (Vercel) has no background thread: run the same checks during normal API
-    # requests instead, at most once per SCHEDULER_INTERVAL_SECONDS per running instance.
-    RUN_CHECKS_ON_REQUESTS = _bool("RUN_CHECKS_ON_REQUESTS", VERCEL)
     SCHEDULER_INTERVAL_SECONDS = int(os.environ.get("SCHEDULER_INTERVAL_SECONDS", "300"))
 
     # Used only when the database is first created.

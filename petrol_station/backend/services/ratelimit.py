@@ -51,7 +51,7 @@ def _hit_db(key, limit, window_seconds):
     table = RateCounter.__table__
     try:
         with db.engine.begin() as conn:
-            count = _increment(conn, table, key[:120], start)
+            count = increment(conn, table, key[:120], start)
             if random.random() < 0.01:   # now and then: forget windows older than a day
                 conn.execute(table.delete().where(table.c.window_start < int(now) - 86400))
     except Exception:
@@ -62,7 +62,7 @@ def _hit_db(key, limit, window_seconds):
     return 0
 
 
-def _increment(conn, table, key, start):
+def increment(conn, table, key, start):
     """Add one to (key, window) and return the new count, in one statement where possible."""
     dialect = conn.dialect.name
     if dialect in ("postgresql", "sqlite"):
