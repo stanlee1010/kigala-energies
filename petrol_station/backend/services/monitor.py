@@ -6,6 +6,9 @@ Every run:
   * raises MISSING_SHIFT for shifts that ended without being started
   * raises / clears LOW_STOCK against manager thresholds
   * raises / clears REFILL_NOT_RECONCILED and MISSING_STOCK_UPDATE
+  * reminds the manager of government payments before their deadline (and when overdue)
+  * deletes receipt uploads never attached to an expense (after 4 days)
+  * seals new audit log entries with a fingerprint (services/audit_chain.py)
 """
 from datetime import date, timedelta
 from decimal import Decimal
@@ -17,7 +20,10 @@ from ..extensions import db
 from ..models import (STOCK_REFILL_STATUSES, Alert, FuelRefill, FuelStock, FuelType, Shift, Station,
                       StockThreshold)
 from . import alerts
+from .audit_chain import seal_new as seal_audit_log
 from .clock import now_local, today_local, utc_to_local
+from .government import check_government_payments
+from .receipts import remove_unused as remove_unused_receipts
 from .periods import ensure_periods
 from .settings import get_setting
 from .shifts import definition_windows, get_or_create_shift
@@ -153,7 +159,10 @@ def run_checks(station_id):
     check_low_stock(station_id)
     check_tank_levels(station_id)
     check_refill_reconciliation(station_id)
+    check_government_payments(station_id)
+    remove_unused_receipts(station_id)
     db.session.commit()
+    seal_audit_log()             # fingerprints of new audit log entries (all locations; cheap when none)
 
 
 def run_all_stations():

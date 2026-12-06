@@ -6,6 +6,8 @@ __pycache__/
 petrol_station/database/*.db
 petrol_station/database/*.db-journal
 petrol_station/database/backups/
+# Starting passwords of a new install (services/first_login.py): never committed
+petrol_station/database/FIRST-LOGIN.txt
 petrol_station/uploads/*
 !petrol_station/uploads/.gitkeep
 petrol_station/reports/*

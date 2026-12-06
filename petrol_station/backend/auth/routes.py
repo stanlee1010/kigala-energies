@@ -12,7 +12,8 @@ from ..services import twostep
 from ..routes.common import ApiError, body, require_text, validate_password
 from ..services import audit, guard, ratelimit
 from ..services.audit import client_ip
-from . import current_user, end_session, login_required, login_user, station_in_use
+from . import (TWO_STEP_ROLES, current_user, end_session, login_required, login_user, station_in_use,
+               two_step_required)
 
 bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 
@@ -91,6 +92,33 @@ def _wait_text(seconds):
     return f"{seconds // 60} min {seconds % 60:02d} s" if seconds >= 60 else f"{seconds} seconds"
 
 
+def confirm_password(user, password, label="Password"):
+    """A password typed again on an account screen (change password, 2-step on/off).
+
+    Wrong ones count like wrong logins (same waits and locks), so someone holding a stolen session
+    cannot guess the real password here without limit. When the account locks, the session ends.
+    Security audit S-07.
+    """
+    username, ip, now = user.username.lower(), (client_ip() or "")[:64], utcnow()
+    left = _locked_for(username, ip, now)
+    if left:
+        raise ApiError(f"Too many wrong passwords. Wait {_wait_text(left)} before trying again.", 429,
+                       retry_after=left)
+    if user.check_password(str(password or "")[:200]):
+        return
+    wait = _count_failure(username, ip, now)
+    guard.failed_login(ip, user.station_id, username)
+    if wait and wait >= LOCK_MINUTES * 60:
+        audit.log(user.station_id, user.id, "LOGGED OUT AFTER WRONG PASSWORDS", "users", user.id)
+        db.session.commit()
+        end_session()
+        raise ApiError(f"{label} is incorrect. For safety you have been logged out. "
+                       f"Wait {_wait_text(wait)} before logging in again.", 401)
+    if wait:
+        raise ApiError(f"{label} is incorrect. Wait {_wait_text(wait)} before trying again.", 429, retry_after=wait)
+    raise ApiError(f"{label} is incorrect", 400)
+
+
 def user_payload(user):
     from ..services.stations import accessible_stations
     data = user.to_dict()
@@ -98,18 +126,28 @@ def user_payload(user):
     # Locations this person can work on (managers switch between them; directors see all).
     data["stations"] = [{"id": s.id, "name": s.name} for s in accessible_stations(user)]
     data["two_step"] = two_step_on(user)
+    data["two_step_required"] = two_step_required(user)     # must turn it on before anything else
     return data
 
 
 # ---------------------------------------------------------------- 2-step login (manager, director)
 
-TWO_STEP_ROLES = ("MANAGER", "DIRECTOR")
 TICKET_MINUTES = 5
 
 
 def two_step_on(user):
     row = db.session.get(TwoStepLogin, user.id) if user.role in TWO_STEP_ROLES else None
     return bool(row and row.enabled_at)
+
+
+def _key(row):
+    """The authenticator key of a 2-step login row, decrypted (audit S-08)."""
+    try:
+        return twostep.unseal(row.secret)
+    except twostep.KeyUnavailable:
+        current_app.logger.exception("2-step login key cannot be read")
+        raise ApiError("2-step login cannot be checked right now: the server's TWO_STEP_KEY setting is missing "
+                       "or wrong. Ask the person who runs the server.", 503) from None
 
 
 def _tickets():
@@ -218,7 +256,7 @@ def login_code():
     if left:
         raise ApiError(f"Too many wrong codes. Wait {_wait_text(left)} before trying again.", 429, retry_after=left)
     row = db.session.get(TwoStepLogin, user.id)
-    step = twostep.verify(row.secret, data.get("code"), row.last_step) if row and row.enabled_at else None
+    step = twostep.verify(_key(row), data.get("code"), row.last_step) if row and row.enabled_at else None
     if step is None:
         wait = _count_failure(username, ip, now)
         guard.failed_login(ip, user.station_id, username)
@@ -247,16 +285,16 @@ def two_step_status():
 def two_step_setup():
     """Start turning 2-step login on: a new key, shown as a QR code (asks for the password again)."""
     user = _two_step_user()
-    if not user.check_password(str(body().get("password") or "")):
-        raise ApiError("Password is incorrect", 400)
+    confirm_password(user, body().get("password"))
     if two_step_on(user):
         raise ApiError("2-step login is already on", 409)
     row = db.session.get(TwoStepLogin, user.id) or TwoStepLogin(user_id=user.id, secret="")
-    row.secret, row.enabled_at, row.last_step = twostep.new_secret(), None, None
+    secret = twostep.new_secret()
+    row.secret, row.enabled_at, row.last_step = twostep.seal(secret), None, None
     db.session.add(row)
     db.session.commit()
-    link = twostep.setup_link(row.secret, user.username)
-    return jsonify({"secret": row.secret, "link": link, "qr_svg": twostep.qr_svg(link)})
+    link = twostep.setup_link(secret, user.username)
+    return jsonify({"secret": secret, "link": link, "qr_svg": twostep.qr_svg(link)})
 
 
 @bp.post("/two-step/confirm")
@@ -267,7 +305,7 @@ def two_step_confirm():
     row = db.session.get(TwoStepLogin, user.id)
     if row is None or row.enabled_at:
         raise ApiError("Start again: press Turn on 2-step login", 409)
-    step = twostep.verify(row.secret, body().get("code"))
+    step = twostep.verify(_key(row), body().get("code"))
     if step is None:
         raise ApiError("That code is not right. Type the 6-digit code shown in the app now.", 400)
     row.enabled_at, row.last_step = utcnow(), step
@@ -283,9 +321,8 @@ def two_step_off():
     user = _two_step_user()
     data = body()
     row = db.session.get(TwoStepLogin, user.id)
-    if not user.check_password(str(data.get("password") or "")):
-        raise ApiError("Password is incorrect", 400)
-    if row is None or not row.enabled_at or twostep.verify(row.secret, data.get("code"), row.last_step) is None:
+    confirm_password(user, data.get("password"))
+    if row is None or not row.enabled_at or twostep.verify(_key(row), data.get("code"), row.last_step) is None:
         raise ApiError("That code is not right", 400)
     db.session.delete(row)
     audit.log(user.station_id, user.id, "2-STEP LOGIN TURNED OFF", "users", user.id)
@@ -313,8 +350,7 @@ def change_password():
         raise ApiError("In the training portal you sign in by choosing your shift, so there is no password to change. "
                        "In the real system you will be asked to set your own password at first login.", 403)
     data = body()
-    if not user.check_password(data.get("current_password") or ""):
-        raise ApiError("Current password is incorrect", 400)
+    confirm_password(user, data.get("current_password"), "Current password")
     new = validate_password(data.get("new_password"), username=user.username, strong=user.role != "STAFF")
     if user.check_password(new):
         raise ApiError("The new password must be different from the current one", 400)
@@ -323,4 +359,6 @@ def change_password():
     audit.log(user.station_id, user.id, "USER CHANGED PASSWORD", "users", user.id)
     db.session.commit()
     login_user(user)
+    from ..services.first_login import forget_changed
+    forget_changed()                         # FIRST-LOGIN.txt goes once its passwords are changed
     return jsonify({"ok": True})

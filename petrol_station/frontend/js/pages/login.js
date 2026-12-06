@@ -2,6 +2,11 @@
   "use strict";
   const form = App.$("#login-form");
   App.forgetBoot();   // whoever logs in next on this tab starts fresh
+  if (new URLSearchParams(location.search).get("idle")) {
+    App.$("#login-hint").textContent = "You were logged out after 30 minutes without use, to keep the system safe "
+      + "on shared computers. Please log in again.";
+    App.$("#login-hint").style.fontWeight = "600";
+  }
 
   // Already logged in? Go straight to the right dashboard.
   App.api("GET", "/api/auth/me", undefined, { allow401: true })

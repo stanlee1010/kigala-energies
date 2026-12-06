@@ -16,7 +16,8 @@ App.run(async () => {
           <div class="field"><label>Address</label><input class="input" name="address" value="${App.esc(station.address || "")}"></div>
           <div class="field"><label>Phone</label><input class="input" name="phone" value="${App.esc(station.phone || "")}"></div>
           <div class="field"><label>Timezone</label><select class="input" data-s="timezone">${App.options(zones.map((z) => ({ z })), "z", "z", settings.timezone)}</select></div>
-          <div class="field"><label>Currency</label><input class="input" data-s="currency" value="${App.esc(settings.currency)}" required></div>
+          <div class="field"><label>Currency</label><input class="input" data-s="currency" value="${App.esc(settings.currency)}" maxlength="3" required>
+            <span class="hint">3-letter code, for example TZS.</span></div>
           <div class="field"><label>System go-live date</label><input class="input" type="date" data-s="go_live_date" value="${App.esc(settings.go_live_date)}">
             <span class="hint">Shifts before this date are never reported as missing.</span></div>
         </div></div>

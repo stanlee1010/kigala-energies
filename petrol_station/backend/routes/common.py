@@ -77,6 +77,19 @@ def decimal_field(data, key, label=None, required=True, minimum=None, allow_zero
     return value
 
 
+def limit_arg(default, most):
+    """?limit= as a whole number between 1 and `most` (security audit S-10: a negative or huge limit
+    used to load a whole table). Anything that is not a whole number is refused clearly."""
+    raw = request.args.get("limit")
+    if raw in (None, ""):
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ApiError("limit must be a whole number") from None
+    return max(1, min(value, most))
+
+
 def date_field(value, label="Date", required=True):
     if value in (None, ""):
         if required:

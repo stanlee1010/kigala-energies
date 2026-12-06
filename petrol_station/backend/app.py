@@ -43,6 +43,42 @@ class JSONProvider(DefaultJSONProvider):
 
 IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9-]{16,64}")
 
+# Passwords and keys anyone can read in this project's code and documentation.
+KNOWN_PASSWORDS = frozenset({"ChangeMe123!", "Director123!"})
+WEAK_SECRET_KEYS = frozenset({"change-me", "changeme", "secret", "secret-key", "dev", "test", "password"})
+MIN_SECRET_KEY_LENGTH = 32
+
+
+def check_production_secrets(config):
+    """On the internet (APP_ENV=production or Vercel), refuse to start with secrets anyone can know.
+
+    A known starting password lets the first visitor take the manager or director account (they log
+    in with it and set their own password); a short or example SECRET_KEY lets anyone sign the
+    2-step login tickets. Security audit S-02. The station computer (development) keeps the
+    simple first-login passwords, since only someone at that computer can reach it.
+    """
+    if config.get("TESTING") or not (config["ENV_NAME"] == "production" or config["VERCEL"]):
+        return
+    problems = []
+    if config["INITIAL_MANAGER_PASSWORD"] in KNOWN_PASSWORDS:
+        problems.append("set a unique MANAGER_PASSWORD (the example one is public)")
+    if config["INITIAL_DIRECTOR_PASSWORD"] in KNOWN_PASSWORDS:
+        problems.append("set a unique DIRECTOR_PASSWORD (the example one is public)")
+    key = config["SECRET_KEY"] if config.get("SECRET_KEY_FROM_ENV") else ""
+    if not key:
+        problems.append("SECRET_KEY must be set in the environment (.env)")
+    elif key.strip().lower() in WEAK_SECRET_KEYS or len(key) < MIN_SECRET_KEY_LENGTH:
+        problems.append(f"SECRET_KEY must be a long random value (at least {MIN_SECRET_KEY_LENGTH} characters): "
+                        "python -c \"import secrets;print(secrets.token_hex(32))\"")
+    two_step_key = config.get("TWO_STEP_KEY") or ""
+    if two_step_key and len(two_step_key) < MIN_SECRET_KEY_LENGTH:
+        problems.append(f"TWO_STEP_KEY must be a long random value (at least {MIN_SECRET_KEY_LENGTH} characters)")
+    if problems:
+        raise RuntimeError("Not starting on the internet with unsafe settings: " + "; ".join(problems))
+    if not two_step_key:
+        logging.getLogger(__name__).warning(
+            "TWO_STEP_KEY is not set: 2-step login keys are stored unencrypted (security audit S-08)")
+
 
 def _tune_sqlite(engine):
     """Local SQLite: let many people work at once. WAL lets readers carry on while one person
@@ -79,15 +115,9 @@ def create_app(config_class=Config):
     app = Flask(__name__, static_folder=None)
     app.config.from_object(config_class)
     app.session_interface = ApiOnlySessionInterface()
-    if app.config["VERCEL"]:
-        if app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite:"):
-            raise RuntimeError("Vercel deployments require DATABASE_URL to point to a persistent PostgreSQL database")
-        if app.config["INITIAL_MANAGER_PASSWORD"] == "ChangeMe123!":
-            raise RuntimeError("Set a unique MANAGER_PASSWORD in the Vercel project environment")
-        if app.config["INITIAL_DIRECTOR_PASSWORD"] == "Director123!":
-            raise RuntimeError("Set a unique DIRECTOR_PASSWORD in the Vercel project environment")
-    if app.config["ENV_NAME"] == "production" and not app.config.get("SECRET_KEY_FROM_ENV") and not app.testing:
-        raise RuntimeError("SECRET_KEY must be set in the environment (.env) when APP_ENV=production")
+    if app.config["VERCEL"] and app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite:"):
+        raise RuntimeError("Vercel deployments require DATABASE_URL to point to a persistent PostgreSQL database")
+    check_production_secrets(app.config)
     if app.config.get("TRUST_PROXY"):
         # Behind a trusted load balancer, use its client IP and HTTPS headers.
         from werkzeug.middleware.proxy_fix import ProxyFix
@@ -102,11 +132,11 @@ def create_app(config_class=Config):
         _tune_sqlite(db.engine)
 
     from .auth.routes import bp as auth_bp
-    from .routes import (alerts, capital, dashboard, demo, director, expenses, fuel, pumps, refills, reports, roster,
-                         salaries, shifts, tanks, users)
+    from .routes import (alerts, capital, dashboard, demo, director, expenses, fuel, government, oversight, pumps,
+                         refills, reports, roster, salaries, shifts, tanks, users)
     app.register_blueprint(auth_bp)
-    for module in (users, pumps, tanks, fuel, capital, shifts, roster, refills, expenses, salaries, alerts, dashboard,
-                   reports, director, demo):
+    for module in (users, pumps, tanks, fuel, capital, shifts, roster, refills, expenses, salaries, government, alerts,
+                   dashboard, reports, director, oversight, demo):
         app.register_blueprint(module.bp)
 
     STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
@@ -327,6 +357,17 @@ def create_app(config_class=Config):
 
 
 def register_cli(app):
+    @app.cli.command("backup")
+    def backup_command():
+        """Back up the station database and receipts (run nightly by backup.bat / Task Scheduler)."""
+        from .services.backup import run_backup
+        try:
+            done = run_backup()
+        except RuntimeError as exc:
+            raise click.ClickException(str(exc))
+        print(f"Backup saved: {done['file']} ({done['size_mb']} MB). New receipt files copied: "
+              f"{done['new_receipts']}. Old copies removed: {done['old_copies_removed']}.")
+
     @app.cli.command("check")
     def run_checks_command():
         """Run the real-time business checks once (shifts, periods, alerts)."""
@@ -366,6 +407,10 @@ def register_cli(app):
 
 
 if __name__ == "__main__":
+    host = os.environ.get("HOST", "127.0.0.1")
+    debug = os.environ.get("FLASK_DEBUG", "1") == "1"
+    if debug and host not in ("127.0.0.1", "localhost", "::1"):
+        # The debugger can run code typed into the browser: never reachable from other devices.
+        raise SystemExit("Refusing to start the debugger on the network: use serve.py, or set FLASK_DEBUG=0.")
     application = create_app()
-    application.run(host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "5000")),
-                    debug=os.environ.get("FLASK_DEBUG", "1") == "1")
+    application.run(host=host, port=int(os.environ.get("PORT", "5000")), debug=debug)

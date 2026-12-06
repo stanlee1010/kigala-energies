@@ -78,6 +78,15 @@ class Config:
     SESSION_COOKIE_SAMESITE = "Lax"         # not sent on cross-site form posts
     SESSION_COOKIE_SECURE = _bool("SESSION_COOKIE_SECURE", False) or FORCE_HTTPS or VERCEL
     PERMANENT_SESSION_LIFETIME = timedelta(hours=int(os.environ.get("SESSION_HOURS", "12")))
+    # Managers and the director are logged out after this many minutes without using the system
+    # (the owner's choice, Dec 2026: a shared office computer left open). 0 = never. Staff are not affected.
+    IDLE_MINUTES = int(os.environ.get("IDLE_MINUTES", "30"))
+    # Managers and the director must turn on 2-step login before they can do anything else
+    # (security audit S-03). Off until the station owner decides to require it.
+    REQUIRE_TWO_STEP = _bool("REQUIRE_TWO_STEP", False)
+    # Encrypts the authenticator-app keys in the database (security audit S-08). A long random value,
+    # kept apart from SECRET_KEY. Once set, keep it: without it 2-step logins cannot be checked.
+    TWO_STEP_KEY = os.environ.get("TWO_STEP_KEY", "")
 
     # Login protection (per client IP, on top of the 5-attempt account lock-out).
     LOGIN_RATE_LIMIT = int(os.environ.get("LOGIN_RATE_LIMIT", "20"))          # attempts ...
@@ -99,7 +108,19 @@ class Config:
     FRONTEND_DIR = PROJECT_DIR / "frontend"
     UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", PROJECT_DIR / "uploads"))
     REPORTS_DIR = Path(os.environ.get("REPORTS_DIR", PROJECT_DIR / "reports"))
+    # Nightly backups (flask backup / backup.bat). Best on an external drive or a synced cloud folder,
+    # not this computer's own disk (security audit S-04). Empty: database/backups/daily.
+    BACKUP_DIR = os.environ.get("BACKUP_DIR", "")
+    BACKUP_KEEP_DAYS = int(os.environ.get("BACKUP_KEEP_DAYS", "30"))
     MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10 MB receipts
+    # Receipt uploads per person in 24 hours (security audit S-05): enough for real receipts, but a
+    # stolen or misused login cannot fill the station computer's disk or the online storage.
+    UPLOADS_PER_DAY = int(os.environ.get("UPLOADS_PER_DAY", "30"))
+    MANAGER_UPLOADS_PER_DAY = int(os.environ.get("MANAGER_UPLOADS_PER_DAY", "150"))
+    UPLOAD_MB_PER_DAY = int(os.environ.get("UPLOAD_MB_PER_DAY", "100"))
+    MANAGER_UPLOAD_MB_PER_DAY = int(os.environ.get("MANAGER_UPLOAD_MB_PER_DAY", "500"))
+    # Station computer: uploads stop while less than this much disk space is free.
+    MIN_FREE_DISK_MB = int(os.environ.get("MIN_FREE_DISK_MB", "1024"))
 
     # Background monitor (shift generation, first-Wednesday detection, alerts).
     SCHEDULER_ENABLED = _bool("SCHEDULER_ENABLED", not VERCEL)
@@ -112,10 +133,13 @@ class Config:
     DEFAULT_TIMEZONE = os.environ.get("STATION_TIMEZONE", "Africa/Dar_es_Salaam")
     DEFAULT_CURRENCY = os.environ.get("STATION_CURRENCY", "TZS")
     DEFAULT_STATION_NAME = os.environ.get("STATION_NAME", "Kigala Energies")
-    INITIAL_MANAGER_USERNAME = os.environ.get("MANAGER_USERNAME", "manager")
-    INITIAL_MANAGER_PASSWORD = os.environ.get("MANAGER_PASSWORD", "ChangeMe123!")
-    INITIAL_DIRECTOR_USERNAME = os.environ.get("DIRECTOR_USERNAME", "director")
-    INITIAL_DIRECTOR_PASSWORD = os.environ.get("DIRECTOR_PASSWORD", "Director123!")
+    # An empty value counts as not set (never an account with a blank password). The example passwords
+    # are for the station computer only: on the internet the app refuses to start with them (app.py).
+    INITIAL_MANAGER_USERNAME = os.environ.get("MANAGER_USERNAME") or "manager"
+    # Empty: a random starting password is made and shown once (services/first_login.py).
+    INITIAL_MANAGER_PASSWORD = os.environ.get("MANAGER_PASSWORD") or ""
+    INITIAL_DIRECTOR_USERNAME = os.environ.get("DIRECTOR_USERNAME") or "director"
+    INITIAL_DIRECTOR_PASSWORD = os.environ.get("DIRECTOR_PASSWORD") or ""
 
     TESTING = False
 
@@ -128,6 +152,8 @@ class TestConfig(Config):
     SQLALCHEMY_ENGINE_OPTIONS = {}
     SCHEDULER_ENABLED = False
     SECRET_KEY = "test"
+    INITIAL_MANAGER_PASSWORD = "ChangeMe123!"      # the tests log in with these
+    INITIAL_DIRECTOR_PASSWORD = "Director123!"
     API_RATE_LIMIT = 100000   # tests that check the limit set their own
     API_USER_RATE_LIMIT = 100000
 

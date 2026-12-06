@@ -8,6 +8,13 @@ App.run(async () => {
     ? "At least 10 characters, with a capital letter, a number and a special character (! @ # $ %…). Not an easy password and not your username."
     : "At least 8 characters, with a capital letter, a number and a special character (! @ # $ %…). Not an easy password and not your username.";
 
+  if (user.two_step_required && !user.must_change_password) {
+    App.$(".content").prepend(App.h(`<div class="banner banner--warn"><div class="banner__icon">🔐</div><div class="banner__body">
+      <h2>Turn on 2-step login to continue</h2>
+      <p>Managers and the director must use 2-step login at this station. Turn it on below with an authenticator
+        app on your phone; then the rest of the system opens.</p></div></div>`));
+  }
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!Validation.validate(form)) return;
@@ -16,7 +23,8 @@ App.run(async () => {
       await App.post("/api/auth/change-password", { current_password: data.current_password, new_password: data.new_password });
       App.forgetBoot();
       App.toast("Password changed.", "ok");
-      setTimeout(() => { location.href = App.home(user); }, 700);
+      // Next: turning on 2-step login, when it is required (this page again), otherwise the home page.
+      setTimeout(() => { location.href = user.two_step_required ? location.pathname : App.home(user); }, 700);
     } catch (err) { App.error(err); }
   });
 
@@ -67,6 +75,7 @@ App.run(async () => {
     await App.post("/api/auth/two-step/confirm", { code: App.$('[name="code"]', f).value });
     App.forgetBoot();
     App.toast("2-step login is on. From now on, keep your phone with you to log in.", "ok", 7000);
+    if (user.two_step_required) { setTimeout(() => { location.href = App.home(user); }, 1500); return; }
     await show();
   }));
   App.on(card, "click", "[data-cancel]", () => App.run(show));

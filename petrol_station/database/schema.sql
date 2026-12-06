@@ -195,6 +195,54 @@ CREATE TABLE audit_logs (
 	FOREIGN KEY(user_id) REFERENCES users (id)
 );
 
+CREATE TABLE audit_seals (
+	audit_id INTEGER NOT NULL, 
+	previous_id INTEGER, 
+	fingerprint VARCHAR(64) NOT NULL, 
+	sealed_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	PRIMARY KEY (audit_id), 
+	UNIQUE (previous_id)
+);
+
+CREATE TABLE government_payments (
+	id SERIAL NOT NULL, 
+	station_id INTEGER NOT NULL, 
+	name VARCHAR(100) NOT NULL, 
+	authority VARCHAR(120), 
+	reference VARCHAR(80), 
+	amount NUMERIC(18, 2), 
+	due_date DATE NOT NULL, 
+	repeat_every VARCHAR(10) NOT NULL, 
+	repeat_day INTEGER, 
+	first_reminder_days INTEGER NOT NULL, 
+	final_reminder_days INTEGER NOT NULL, 
+	note VARCHAR(255), 
+	status VARCHAR(10) NOT NULL, 
+	paid_on DATE, 
+	paid_amount NUMERIC(18, 2), 
+	payment_reference VARCHAR(80), 
+	paid_by INTEGER, 
+	paid_at TIMESTAMP WITHOUT TIME ZONE, 
+	cancel_reason VARCHAR(255), 
+	cancelled_by INTEGER, 
+	cancelled_at TIMESTAMP WITHOUT TIME ZONE, 
+	previous_id INTEGER, 
+	created_by INTEGER NOT NULL, 
+	created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT ck_gov_payment_amount CHECK (amount IS NULL OR amount >= 0), 
+	CONSTRAINT ck_gov_payment_paid_amount CHECK (paid_amount IS NULL OR paid_amount > 0), 
+	CONSTRAINT ck_gov_payment_status CHECK (status IN ('DUE','PAID','CANCELLED')), 
+	CONSTRAINT ck_gov_payment_repeat CHECK (repeat_every IN ('NONE','MONTHLY','QUARTERLY','YEARLY')), 
+	CONSTRAINT ck_gov_payment_reminders CHECK (final_reminder_days >= 0 AND first_reminder_days > final_reminder_days), 
+	FOREIGN KEY(station_id) REFERENCES stations (id), 
+	FOREIGN KEY(paid_by) REFERENCES users (id), 
+	FOREIGN KEY(cancelled_by) REFERENCES users (id), 
+	FOREIGN KEY(previous_id) REFERENCES government_payments (id), 
+	FOREIGN KEY(created_by) REFERENCES users (id)
+);
+
 CREATE TABLE reporting_periods (
 	id SERIAL NOT NULL, 
 	station_id INTEGER NOT NULL, 
@@ -343,7 +391,7 @@ CREATE TABLE system_settings (
 
 CREATE TABLE two_step_logins (
 	user_id INTEGER NOT NULL, 
-	secret VARCHAR(64) NOT NULL, 
+	secret VARCHAR(255) NOT NULL, 
 	enabled_at TIMESTAMP WITHOUT TIME ZONE, 
 	last_step BIGINT, 
 	PRIMARY KEY (user_id), 
@@ -355,6 +403,7 @@ CREATE TABLE user_sessions (
 	user_id INTEGER NOT NULL, 
 	created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
 	ended_at TIMESTAMP WITHOUT TIME ZONE, 
+	last_seen_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id), 
 	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE
 );
