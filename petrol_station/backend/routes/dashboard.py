@@ -1,5 +1,4 @@
-"""Manager dashboard, charts, server clock and station settings."""
-import time
+"""Manager dashboard, charts, server clock, station checks and station settings."""
 from datetime import date
 
 from flask import Blueprint, current_app, jsonify, request
@@ -11,7 +10,7 @@ from ..services import audit
 from ..services.clock import now_local, paused_at, today_local
 from ..services.finance import chart_series, financial_summary
 from ..services.government import needs_attention
-from ..services.monitor import run_checks
+from ..services.monitor import run_checks_if_due
 from ..services.periods import period_status
 from ..services.director_checks import DIRECTOR_KINDS
 from ..services.settings import DIRECTOR_ONLY_KEYS, EDITABLE_KEYS, get_settings, set_setting
@@ -23,16 +22,20 @@ from .common import ApiError, body, optional_text
 
 bp = Blueprint("dashboard", __name__, url_prefix="/api")
 
-_last_check = {}
-CHECK_EVERY_SECONDS = 60
 
-
-def run_checks_throttled(station_id):
-    """Make the dashboard real-time even if the background scheduler is disabled."""
-    now = time.monotonic()
-    if now - _last_check.get(station_id, 0) >= CHECK_EVERY_SECONDS:
-        _last_check[station_id] = now
-        run_checks(station_id)
+@bp.post("/checks")
+@login_required
+def run_station_checks():
+    """The station checks (warnings, upcoming shifts, tidying up). Every page asks for them once it is
+    shown, so opening a page never waits for them; they run at most once a minute for everyone
+    (services/monitor.py). A failure is logged and never shown to the person."""
+    try:
+        ran = run_checks_if_due()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Station checks failed")
+        ran = False
+    return jsonify({"ran": ran})
 
 
 @bp.get("/time")
@@ -56,7 +59,6 @@ def server_time():
 @manager_required
 def manager_dashboard():
     me = current_user()
-    run_checks_throttled(me.station_id)
     today = today_local(me.station_id)
     status = period_status(me.station_id)
     period = status["current_period"]
@@ -70,8 +72,9 @@ def manager_dashboard():
     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
     open_alerts.sort(key=lambda a: (order.get(a.severity, 9), -a.id))
     shift = current_shift(me.station_id)
-    db.session.commit()
-    return jsonify({
+    # Built before saving: a commit forgets every row already loaded, which would load each alert,
+    # the shift and its staff again one by one.
+    result = {
         "today": today,
         "today_summary": financial_summary(me.station_id, today, today),
         "period_to_date": financial_summary(me.station_id, date.fromisoformat(period["start_date"]), today),
@@ -90,7 +93,9 @@ def manager_dashboard():
             "expenses_to_approve": Expense.query.filter_by(station_id=me.station_id, status="PENDING").count(),
             "government_payments_due": needs_attention(me.station_id),
         },
-    })
+    }
+    db.session.commit()
+    return jsonify(result)
 
 
 @bp.get("/dashboard/charts")

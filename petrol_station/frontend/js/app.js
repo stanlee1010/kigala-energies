@@ -817,6 +817,28 @@
     } catch (e) { /* ignore */ }
   };
 
+  /* Station checks (warnings, upcoming shifts, tidying up) run on the server after the page is shown,
+     so opening a page never waits for them, and every 5 minutes while a page stays open. The server
+     runs them at most once a minute for everyone, and this tab asks at most once a minute. New
+     warnings then show in the menu counter. */
+  let pageShown = false, pageOpened = false;
+  function stationChecks() {
+    let last = 0;
+    try { last = Number(sessionStorage.getItem("kigala.checks-run") || 0); } catch (e) { /* ignore */ }
+    if (Date.now() - last < 60000) return;
+    try { sessionStorage.setItem("kigala.checks-run", String(Date.now())); } catch (e) { /* ignore */ }
+    fetch("/api/checks", { method: "POST", credentials: "same-origin",
+      headers: { Accept: "application/json", "X-Requested-With": "fetch" } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => { if (res && res.ran) { App.refreshAlertCount(); App.refreshCheckCount(); } })
+      .catch(() => null);
+  }
+  const afterShown = () => {
+    if (!(pageShown && pageOpened && App.user)) return;
+    setTimeout(stationChecks, 300);
+    setInterval(stationChecks, 5 * 60 * 1000);
+  };
+
   /* Managers and the director are logged out after 30 minutes without use (server: IDLE_MINUTES).
      Typing, clicking or scrolling counts as use even when nothing is sent, so filling in a long form
      never ends the session: while the page is being used, the server is told every few minutes. */
@@ -956,6 +978,8 @@
     // A page the browser built ahead of time (see speculation-rules.json) loads its data now, but sends
     // offline saves and shows prompts only once it is actually opened.
     const whenOpened = () => {
+      pageOpened = true;
+      afterShown();
       if (App.user.role === "STAFF") offerInstall();
       renderOfflineBar();
       App.flushOutbox();
@@ -994,7 +1018,11 @@
      hidden (a thin loading bar shows instead) and appears in one go once the page's first App.run -
      its main code - has finished. It is never left hidden for long, whatever happens. */
   let pageStarted = false;
-  App.ready = () => { const shell = document.getElementById("shell"); if (shell) shell.classList.add("is-ready"); };
+  App.ready = () => {
+    const shell = document.getElementById("shell");
+    if (shell) shell.classList.add("is-ready");
+    if (!pageShown) { pageShown = true; afterShown(); }
+  };
   setTimeout(App.ready, 6000);
 
   App.run = (fn) => {

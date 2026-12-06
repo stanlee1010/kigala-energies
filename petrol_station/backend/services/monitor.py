@@ -1,4 +1,5 @@
-"""Real-time business checks, run by the background scheduler and on dashboard loads.
+"""Real-time business checks, run by the background scheduler (station computer) and by
+POST /api/checks, which every page sends once it is shown (run_checks_if_due).
 
 Every run:
   * creates today's and tomorrow's Morning + Night shifts (never duplicates)
@@ -10,6 +11,7 @@ Every run:
   * deletes receipt uploads never attached to an expense (after 4 days)
   * seals new audit log entries with a fingerprint (services/audit_chain.py)
 """
+import time
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -17,14 +19,15 @@ from sqlalchemy import func
 
 from ..calculations import ZERO, D
 from ..extensions import db
-from ..models import (STOCK_REFILL_STATUSES, Alert, FuelRefill, FuelStock, FuelType, Shift, Station,
-                      StockThreshold)
+from ..models import (STOCK_REFILL_STATUSES, Alert, FuelRefill, FuelStock, FuelType, RateCounter, Shift,
+                      Station, StockThreshold)
 from . import alerts
 from .audit_chain import seal_new as seal_audit_log
 from .clock import now_local, today_local, utc_to_local
 from .government import check_government_payments
 from .receipts import remove_unused as remove_unused_receipts
 from .periods import ensure_periods
+from .ratelimit import increment
 from .settings import get_setting
 from .shifts import definition_windows, get_or_create_shift
 from .stock import current_stock
@@ -172,3 +175,25 @@ def run_all_stations():
         except Exception:
             db.session.rollback()
             raise
+
+
+CHECKS_EVERY_SECONDS = 60
+CLAIM_KEY = "station-checks"
+
+
+def run_checks_if_due(every=CHECKS_EVERY_SECONDS, now=None):
+    """Run every station's checks, unless they already ran in this minute. Returns True if they ran here.
+
+    Pages ask for this after they are shown (POST /api/checks), so nobody waits for the checks. The
+    claim on each minute is kept in the database (table rate_counters), so it is shared by every
+    copy of the app online: the first request of the minute runs the checks, the others return at
+    once. Claims older than a day are removed.
+    """
+    table = RateCounter.__table__
+    now = int(time.time() if now is None else now)
+    with db.engine.begin() as conn:
+        if increment(conn, table, CLAIM_KEY, now // every * every) != 1:
+            return False
+        conn.execute(table.delete().where(table.c.key == CLAIM_KEY, table.c.window_start < now - 86400))
+    run_all_stations()
+    return True

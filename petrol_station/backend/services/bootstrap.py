@@ -50,8 +50,18 @@ def bootstrap():
             db.session.remove()
 
 
+def _create_missing_tables():
+    """Create the tables that do not exist yet, after one look at the database. (create_all asks once
+    per table, about 40 trips to the database on every start of an online copy of the app.)"""
+    from sqlalchemy import inspect
+    existing = set(inspect(db.engine).get_table_names())
+    missing = [table for table in db.metadata.sorted_tables if table.name not in existing]
+    if missing:
+        db.metadata.create_all(db.engine, tables=missing, checkfirst=False)
+
+
 def _bootstrap():
-    db.create_all()
+    _create_missing_tables()
     from .migrations import run_all
     run_all()
     from .first_login import announce, forget_changed, starting_password
