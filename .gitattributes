@@ -1,0 +1,2 @@
+# Third-party files are kept byte for byte: their integrity hashes (SRI) must match exactly.
+petrol_station/frontend/js/vendor/** -text
