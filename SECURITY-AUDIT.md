@@ -5,8 +5,8 @@ later change cannot quietly undo the fix.
 
 - 25 Oct 2026: findings F-01 to F-15. Tests are in `petrol_station/tests/test_audit_fixes.py` and
   `test_security.py`.
-- Dec 2026: findings S-01 to S-12, plus the owner's decisions on the open questions. Tests are in
-  `petrol_station/tests/test_security_fixes.py` and `test_owner_decisions.py`.
+- Dec 2026: findings S-01 to S-13, plus the owner's decisions on the open questions. Tests are in
+  `petrol_station/tests/test_security_fixes.py`, `test_owner_decisions.py` and (S-13) `test_save_once.py`.
 
 ## Who would attack this system
 
@@ -15,7 +15,7 @@ later change cannot quietly undo the fix.
 3. **Someone using the same computer or phone** after a manager.
 4. **Ransomware, theft or a dead disk** on the station computer.
 
-## Review of Dec 2026 (S-01 to S-12)
+## Review of Dec 2026 (S-01 to S-13)
 
 | # | Risk | Priority | Status |
 |---|---|---|---|
@@ -31,6 +31,7 @@ later change cannot quietly undo the fix.
 | S-10 | A negative `limit` loaded the whole audit log | Low | Fixed |
 | S-11 | Station server offered over Wi-Fi without HTTPS | Low | Fixed |
 | S-12 | Package versions not fully pinned | Low | Fixed |
+| S-13 | Save keys kept for people not signed in, and shared by everyone | Low | Fixed |
 
 ### S-01: managers could hide losses
 
@@ -170,6 +171,21 @@ If `TWO_STEP_KEY` is lost or changed, everyone's 2-step login must be reset.
 - **S-12:** every package, including those pulled in by others, is at an exact version
   (`requirements.txt`). The list was checked to install on Windows and Linux, and `pip-audit` found
   no known vulnerabilities. Hash checking was left out, so Dependabot updates still work.
+
+### S-13: save keys (`Idempotency-Key`)
+
+**Risk.** A save a phone may send again carries a random key, so the server applies it only once.
+The server kept the key on every state-changing request, even a failed login, so someone who is not
+signed in could add rows to `processed_requests` (slowed by the login lockouts, forgotten after 60
+days). Keys were also shared by everyone: one person's key could make another person's save count
+as "already saved", though only by knowing that random key in advance.
+
+**Fix.**
+- The key is used only on the four saves a phone may send again (`SAVED_ONCE` in `app.py`, the same
+  as `QUEUEABLE` in `js/app.js`; a test keeps the two lists equal).
+- It is used only for a signed-in person; anywhere else the key is ignored.
+- It is kept per person, as `<user id>:<SHA-256 of the key>`.
+- Keys kept before the update still stop a save sent again, until they are forgotten (Feb 2027).
 
 ### Checked and found safe
 
