@@ -6,6 +6,7 @@
 petrol_station/.env*
 petrol_station/database/*.db
 petrol_station/database/*.db-*
+petrol_station/database/FIRST-LOGIN.txt
 petrol_station/database/backups/
 petrol_station/uploads/*
 !petrol_station/uploads/.gitkeep

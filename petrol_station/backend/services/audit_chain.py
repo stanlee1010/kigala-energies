@@ -7,8 +7,8 @@ director's "Check the audit log" on the Oversight page shows which entries no lo
 
   * Entries are sealed in order by the background checks once they are a minute old, so entries
     still being saved by other requests are never skipped.
-  * Seals are never changed: on PostgreSQL the app's database account can be refused UPDATE and
-    DELETE on audit_logs and audit_seals (SECURITY-AUDIT.md).
+  * Seals are never changed: online, a database guard (trigger) refuses UPDATE, DELETE and
+    TRUNCATE on audit_logs and audit_seals (SECURITY-AUDIT.md, "Online audit log guard").
   * Limits: someone who knows this method could recompute every fingerprint after an edit; and
     removing the newest entries together with their seals leaves no trace, which is why the
     check shows the last sealed entry and when it was made.

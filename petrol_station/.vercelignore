@@ -10,6 +10,7 @@ __pycache__/
 .pytest_cache/
 database/*.db
 database/*.db-*
+database/FIRST-LOGIN.txt
 database/backups/
 uploads/*
 !uploads/.gitkeep
