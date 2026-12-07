@@ -954,6 +954,7 @@
     App.demo = !!s.demo;
     renderShell(title);
     if (App.demo) renderTrainingBanner();
+    showLastCopy();
     const download = App.downloadButton("btn btn--sm sidebar__download");
     if (download) App.$(".sidebar__actions").append(download);
     // Offline support: saved copies of pages/data (needs HTTPS or localhost) and the outbox.
@@ -1004,36 +1005,210 @@
   function saveBoot(me, s) {
     try { sessionStorage.setItem(BOOT, JSON.stringify({ me, s, at: Date.now() })); } catch (e) { /* ignore */ }
   }
-  /** Forget it when the person or station changes (log in, log out, switch station). */
+  /** Forget it when the person or station changes (log in, log out, the login ends, switch station). */
   App.forgetBoot = () => {
     try { [BOOT, "kigala.alerts", "kigala.checks"].forEach((k) => sessionStorage.removeItem(k)); } catch (e) { /* ignore */ }
+    forgetCopies();
   };
   // Only what the page is drawn from (not times like "last login", which change on their own).
   const bootKey = (me, s) => JSON.stringify([
     ["id", "role", "full_name", "username", "station_id", "must_change_password", "is_active", "stations"].map((k) => me.user[k]),
     s.station && [s.station.id, s.station.name], s.settings, !!s.demo]);
 
-  /** Wrap async page code so failures are shown instead of silently breaking. */
-  /* No flicker: a page's own content is drawn piece by piece while its data arrives, so it stays
-     hidden (a thin loading bar shows instead) and appears in one go once the page's first App.run -
-     its main code - has finished. It is never left hidden for long, whatever happens. */
+  /* ------------------------------------------- pages open at once, without flicker */
+  /* Each page draws its menu and top bar before the browser shows its first frame (#page-drawn at the
+     end of every page). The page's own content is drawn piece by piece while its data arrives, so it
+     stays hidden (a thin loading bar shows instead) and appears in one go once the page's first
+     App.run - its main code - has finished. It is never left hidden for long, whatever happens.
+     Meanwhile, a page this tab showed in the last few minutes shows its last copy at once (see below). */
   let pageStarted = false;
   App.ready = () => {
     const shell = document.getElementById("shell");
-    if (shell) shell.classList.add("is-ready");
+    if (shell) { shell.classList.add("is-ready"); shell.classList.remove("has-copy"); }
+    App.$$(".page-copy").forEach((copy) => copy.remove());
     if (!pageShown) { pageShown = true; afterShown(); }
   };
   setTimeout(App.ready, 6000);
 
+  /* The last copy of a page: what the page looked like once it had loaded, the last time this tab
+     opened it. It is shown at once while the fresh figures load, cannot be used (inert), and is then
+     replaced by the fresh page in one go. Kept for this browser tab only (sessionStorage), for
+     COPY_MINUTES - less than the 30-minute idle logout, so a copy is never shown once the login has
+     ended - and forgotten on log out, when the login ends, on switching station and when the tab closes. */
+  const COPY = "kigala.copy:";           // + the page's address
+  const COPIES = "kigala.copies";        // { address: when it was kept }
+  const COPY_MINUTES = 20;
+  const COPIES_KEPT = 6;
+  const COPY_MAX_CHARS = 300000;         // long lists are not kept (browser storage is small)
+  const copyName = () => COPY + location.pathname + location.search;
+  const keepsCopies = () => !location.pathname.endsWith("/change-password.html");
+  const pageContent = () => document.querySelector("main.content");   // the copy is a div, never a main
+
+  function readCopies() {
+    try { return JSON.parse(sessionStorage.getItem(COPIES) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function forgetCopies() {
+    try {
+      const names = [];
+      for (let i = 0; i < sessionStorage.length; i += 1) {
+        const name = sessionStorage.key(i);
+        if (name && name.startsWith(COPY)) names.push(name);
+      }
+      names.concat([COPIES]).forEach((name) => sessionStorage.removeItem(name));
+    } catch (e) { /* ignore */ }
+  }
+
+  function keepCopy() {
+    const page = pageContent();
+    if (!page || !App.user || !keepsCopies()) return;
+    const copy = page.cloneNode(true);
+    // Charts are drawn on canvases, which a copy of the page does not keep: they are kept as pictures.
+    const charts = page.querySelectorAll("canvas");
+    copy.querySelectorAll("canvas").forEach((canvas, i) => {
+      if (!charts[i] || !charts[i].width || !charts[i].height) return;
+      const picture = document.createElement("img");
+      try { picture.src = charts[i].toDataURL("image/webp", 0.8); } catch (e) { return; }
+      picture.className = "chart-copy";
+      picture.alt = "";
+      canvas.replaceWith(picture);
+    });
+    // Fields show what they showed (a copy of the page only keeps what was written in its HTML);
+    // never a password or a chosen file.
+    const fields = page.querySelectorAll("input, select, textarea");
+    copy.querySelectorAll("input, select, textarea").forEach((field, i) => {
+      const shown = fields[i];
+      if (!shown || shown.tagName !== field.tagName) return;
+      if (field.tagName === "SELECT") {
+        Array.from(field.options).forEach((o, j) => o.toggleAttribute("selected", j === shown.selectedIndex));
+      } else if (field.tagName === "TEXTAREA") {
+        field.textContent = shown.value;
+      } else if (shown.type === "checkbox" || shown.type === "radio") {
+        field.toggleAttribute("checked", shown.checked);
+      } else if (shown.type !== "password" && shown.type !== "file") {
+        field.setAttribute("value", shown.value);
+      } else {
+        field.removeAttribute("value");
+      }
+    });
+    // Nothing in the copy may be found by the page's own code (ids, form fields, labels).
+    copy.querySelectorAll("[id], [name], [for], [list], [form]").forEach((el) =>
+      ["id", "name", "for", "list", "form"].forEach((attr) => el.removeAttribute(attr)));
+    const html = copy.innerHTML;
+    if (html.length > COPY_MAX_CHARS) return;
+    const saved = JSON.stringify({ html, user: App.user.id, station: App.user.station_id });
+    const kept = readCopies();
+    kept[location.pathname + location.search] = Date.now();
+    const newestFirst = Object.keys(kept).sort((a, b) => kept[b] - kept[a]);
+    try {
+      newestFirst.slice(COPIES_KEPT).forEach((address) => { delete kept[address]; sessionStorage.removeItem(COPY + address); });
+      sessionStorage.setItem(copyName(), saved);
+      sessionStorage.setItem(COPIES, JSON.stringify(kept));
+    } catch (e) {
+      forgetCopies();          // the browser's storage is full: start again with this page only
+      try {
+        sessionStorage.setItem(copyName(), saved);
+        sessionStorage.setItem(COPIES, JSON.stringify({ [location.pathname + location.search]: Date.now() }));
+      } catch (e2) { forgetCopies(); }
+    }
+  }
+
+  function showLastCopy() {
+    const page = pageContent();
+    const shell = document.getElementById("shell");
+    if (!page || !shell || !keepsCopies() || shell.classList.contains("is-ready")) return;
+    const keptAt = readCopies()[location.pathname + location.search];
+    if (!(Date.now() - keptAt < COPY_MINUTES * 60000)) return;
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(copyName()) || "null"); } catch (e) { return; }
+    if (!saved || saved.user !== App.user.id || saved.station !== App.user.station_id) return;
+    const copy = document.createElement("div");
+    copy.className = `${page.className} page-copy`;
+    if (page.hasAttribute("style")) copy.setAttribute("style", page.getAttribute("style"));
+    copy.setAttribute("aria-hidden", "true");
+    copy.inert = true;
+    // This page as this site drew it on this tab; the site's rules (CSP) never run scripts written in it.
+    copy.innerHTML = saved.html;
+    page.after(copy);          // after the page, so the page's own code always finds its own elements first
+    shell.classList.add("has-copy");
+  }
+
+  /* Every press answers at once: a pressed button dims and cannot be pressed again until its work is
+     done (a thin bar under the header shows when that takes a moment); a pressed menu item is
+     highlighted at once and the bar shows while the next page opens. */
+  let pressed = null;
+  document.addEventListener("click", (e) => {
+    pressed = e.target instanceof Element ? e.target.closest("button, .btn, .tab, [role=button]") : null;
+    if (pressed) setTimeout(() => { pressed = null; }, 0);       // only the work started by this press
+  }, true);
+  document.addEventListener("touchstart", () => {}, { passive: true });   // iPhone: show the press
+
+  let working = 0;
+  function startWork() {
+    const button = pressed;
+    pressed = null;
+    if (!button || !button.isConnected) return null;           // the page's own refreshes show nothing
+    const shell = document.getElementById("shell");
+    working += 1;
+    if (shell) shell.classList.add("is-working");
+    button.classList.add("is-busy");
+    button.setAttribute("aria-busy", "true");
+    return () => {
+      button.classList.remove("is-busy");
+      button.removeAttribute("aria-busy");
+      working = Math.max(0, working - 1);
+      if (!working && shell) shell.classList.remove("is-working");
+    };
+  }
+
+  let leaveTimer = null;
+  function stopLeaving(cameBack) {
+    const shell = document.getElementById("shell");
+    if (!shell) return;
+    shell.classList.remove("is-leaving");
+    App.$$(".nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("aria-current") === "page"));
+    if (!cameBack) return;
+    // Back to this page as it was left: a button that was busy opening another page is free again.
+    shell.classList.remove("nav-open", "is-working");
+    working = 0;
+    App.$$(".is-busy").forEach((b) => { b.classList.remove("is-busy"); b.removeAttribute("aria-busy"); });
+  }
+  document.addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const link = e.target instanceof Element ? e.target.closest("a[href]") : null;
+    const shell = document.getElementById("shell");
+    if (!link || !shell || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+    const url = new URL(link.href, location.href);
+    if (url.origin !== location.origin || !/(\.html|\/)$/.test(url.pathname)) return;   // pages, not files
+    if (url.hash && url.pathname === location.pathname && url.search === location.search) return;
+    if (link.closest(".nav")) {
+      App.$$(".nav a.active").forEach((a) => a.classList.remove("active"));
+      link.classList.add("active");
+    }
+    shell.classList.add("is-leaving");
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(() => stopLeaving(false), 10000);   // the page did not change after all
+  });
+  window.addEventListener("pageshow", (e) => { if (e.persisted) stopLeaving(true); });   // back to this page
+
+  /** Wrap async page code so failures are shown instead of silently breaking. */
   App.run = (fn) => {
     const first = !pageStarted;
     pageStarted = true;
+    const done = first ? null : startWork();
+    let failed = false;
     const run = fn().catch((err) => {
+      failed = true;
       if (err && err.message === "Please log in") return;
       console.error(err);
       App.error(err);
     });
-    if (first) run.finally(App.ready);
+    if (done) run.finally(done);
+    if (first) {
+      run.finally(() => {
+        App.ready();
+        if (!failed) requestAnimationFrame(() => setTimeout(keepCopy, 0));   // once the page is on screen
+      });
+    }
     return run;
   };
 })();

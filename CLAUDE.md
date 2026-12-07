@@ -36,7 +36,13 @@ Deploy it from `petrol_station/` with `VERCEL_PROJECT_ID` set to that project.
   writes; commit at the end of the request.
 - `frontend/` — plain HTML + external CSS + vanilla JS, no build step. Every page calls
   `App.init({role, title})` from `js/app.js`, which renders the shell and guards the role. Page logic lives in
-  `js/pages/*.js`. CSP forbids inline scripts: never add `<script>` blocks or `onclick=` attributes.
+  `js/pages/*.js`. CSP forbids inline scripts: never add `<script>` blocks or `onclick=` attributes, and
+  scripts come from this site only (Chart.js is kept in `js/vendor/` with its integrity hash).
+  Pages open without flicker: every page with the menu keeps `<link rel="expect" href="#page-drawn"
+  blocking="render">` in its head and `<div id="page-drawn" hidden></div>` after its last script, so the
+  first frame already has the menu; its content is `<main class="content">` (the last copy of the page,
+  kept per tab by `app.js::keepCopy`, shows there at once while fresh data loads). `sw.js` looks up saved
+  files by their exact address (never `ignoreSearch`, which reads every saved file).
 
 ## Business invariants — do not break
 

@@ -181,7 +181,7 @@ App.run(async () => {
 
   async function loadCharts(granularity) {
     if (typeof Chart === "undefined") {
-      App.$(".chart-grid").innerHTML = '<div class="empty">Charts need an internet connection to load the chart library. The data table below still works.</div>';
+      App.$(".chart-grid").innerHTML = '<div class="empty">The chart library could not be loaded. Reload the page to try again; the data table below still works.</div>';
     }
     const s = await App.get(`/api/dashboard/charts?granularity=${granularity}`);
     if (typeof Chart !== "undefined") {

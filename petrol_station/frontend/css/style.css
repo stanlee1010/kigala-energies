@@ -395,24 +395,35 @@ body:has(#offline-bar) { padding-bottom: 6rem; }   /* the bar must never cover t
 .salary-input { max-width: 170px; margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--brand); text-decoration: underline; cursor: pointer; font: inherit; }
 
-/* No flicker: a page's content appears in one go once its first data has loaded (App.run in app.js);
-   until then a thin bar under the header shows it is loading. */
-/* Opening another page: Chrome and Edge fade from the old page to the new one instead of flashing. */
-@view-transition { navigation: auto; }
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
-}
+/* No flicker (app.js, "pages open at once"): the menu and top bar are drawn before the first frame; a
+   page's content appears in one go, without fading, once its first data has loaded - until then the
+   page's last copy shows (inert), or nothing, with a thin bar under the header. */
 .shell:not(.is-ready) .content { visibility: hidden; }
-.shell.is-ready .content { animation: content-in .14s ease-out; }
-@keyframes content-in { from { opacity: 0; } to { opacity: 1; } }
-.shell:not(.is-ready) .topbar::after {
+.shell:not(.is-ready) .content.page-copy { visibility: visible; }
+.shell.has-copy:not(.is-ready) main.content { height: 0; padding-top: 0; padding-bottom: 0; overflow: hidden; }
+.shell.has-copy:not(.is-ready) .main { cursor: progress; }
+.page-copy .chart-copy { display: block; width: 100%; height: 100%; }
+.shell:not(.is-ready) .topbar::after,
+.shell.is-working .topbar::after,
+.shell.is-leaving .topbar::after {
   content: ""; position: absolute; left: 0; bottom: -1px; height: 3px; width: 35%;
   background: var(--brand); border-radius: 3px; animation: page-loading 1s ease-in-out infinite;
 }
+/* After a press: the bar only shows when the work takes a moment (no flash for quick ones). */
+.shell.is-ready.is-working .topbar::after,
+.shell.is-ready.is-leaving .topbar::after { animation-delay: .2s; animation-fill-mode: backwards; }
 @keyframes page-loading { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+
+/* Every press answers at once: no double-tap wait on phones, a visible press, a dimmed busy button. */
+a, button, input, select, textarea, label, .btn, .tab { touch-action: manipulation; }
+.nav a:active { background: rgba(255, 255, 255, .14); color: #fff; }
+.tab:active { background: var(--surface-2); }
+.is-busy { opacity: .65; cursor: progress; pointer-events: none; }
+
 @media (prefers-reduced-motion: reduce) {
-  .shell.is-ready .content { animation: none; }
-  .shell:not(.is-ready) .topbar::after { animation: none; width: 100%; opacity: .5; }
+  .shell:not(.is-ready) .topbar::after,
+  .shell.is-working .topbar::after,
+  .shell.is-leaving .topbar::after { animation: none; width: 100%; opacity: .5; }
 }
 
 /* Warnings: not-urgent ones keep the counter amber; the manager's urgency choices in Settings. */

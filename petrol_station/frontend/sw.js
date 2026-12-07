@@ -23,7 +23,7 @@ const PRECACHE = [
   "/manager/settings.html", "/manager/shifts.html", "/manager/staff.html", "/manager/stock.html",
   "/director/index.html", "/director/managers.html", "/director/stations.html", "/director/oversight.html",
   "/css/style.css", "/css/forms.css", "/css/dashboard.css",
-  "/js/app.js", "/js/validation.js", "/js/dashboard.js",
+  "/js/app.js", "/js/validation.js", "/js/dashboard.js", "/js/vendor/chart-4.4.4.umd.min.js",
   "/js/pages/login.js", "/js/pages/change-password.js", "/js/pages/index.js",
   "/js/pages/staff-shift.js", "/js/pages/staff-records.js", "/js/pages/staff-refill.js", "/js/pages/staff-salary.js",
   "/js/pages/manager-salaries.js", "/js/pages/manager-government.js",
@@ -112,7 +112,9 @@ self.addEventListener("message", (event) => {
 async function savedFirst(request) {
   const { shell } = await getMeta();
   const cache = shell ? await caches.open(shell) : null;
-  const saved = cache && await cache.match(request, { ignoreSearch: true });
+  // Copies are saved under their address without "?..." (see fillShell and below), so the exact address
+  // finds them. (Never { ignoreSearch: true }: the browser then reads every saved file, ~0.2 s per file.)
+  const saved = cache && await cache.match(pathOf(request.url));
   if (saved) return saved;
   try {
     const response = await fetch(request);
