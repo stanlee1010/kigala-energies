@@ -135,3 +135,15 @@ def test_scripts_come_from_this_site_only_and_chart_js_is_unchanged():
 def test_no_fading_between_pages():
     css = (FRONT / "css" / "style.css").read_text(encoding="utf-8")
     assert "@view-transition" not in css and "content-in" not in css
+
+
+def test_the_secret_scan_skips_only_made_up_values_in_tests():
+    """.gitleaksignore lists findings the weekly secret scan may skip (commit:file:rule:line).
+    Only test files belong there: a secret found in the app itself must fail the scan."""
+    lines = (FRONT.parents[1] / ".gitleaksignore").read_text(encoding="utf-8").splitlines()
+    skipped = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+    assert skipped
+    for entry in skipped:
+        commit, path, rule, line = entry.split(":")
+        assert re.fullmatch(r"[0-9a-f]{40}", commit) and line.isdigit() and rule, entry
+        assert path.startswith("petrol_station/tests/test_") and path.endswith(".py"), entry
