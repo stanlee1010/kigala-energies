@@ -1,0 +1,10 @@
+# Findings the secret scan (gitleaks, .github/workflows/security.yml) may skip, one per line:
+#   <commit>:<file>:<rule>:<line>
+# Only those exact findings are skipped: anything else, in these files or any other, still fails the scan.
+# Only test files belong here (tests/test_site_basics.py checks this). A real secret is never listed
+# here: change it at its source and remove it from the code instead.
+
+# Two made-up Idempotency-Key values in a test (labels a phone sends so a save is applied once; they
+# unlock nothing). The generic "api key" rule flags them in the weekly full-history scan.
+91f927bc849f8f34972ea31c0de442d800d5fda0:petrol_station/tests/test_expense_sheet.py:generic-api-key:89
+91f927bc849f8f34972ea31c0de442d800d5fda0:petrol_station/tests/test_expense_sheet.py:generic-api-key:103

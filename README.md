@@ -100,7 +100,7 @@ Set `DATABASE_URL` to PostgreSQL or MySQL. Set `SESSION_COOKIE_SECURE=true` behi
 - **Works without internet:** meter readings, online money and expense sheets saved offline stay on the device and are sent automatically when the connection is back (`App.api` outbox in `js/app.js`). On HTTPS, `sw.js` also keeps copies of the pages so they open offline.
 - **Many users at once:** SQLite runs in WAL mode with a busy timeout, and Waitress uses 16 threads. Tested with 30 people at once and no errors.
 
-Each item below is covered by `petrol_station/tests/test_security.py`. On GitHub, `.github/workflows/security.yml` also scans dependencies (pip-audit) and the git history (gitleaks) on every push and every week. Dependabot opens update pull requests.
+Each item below is covered by `petrol_station/tests/test_security.py`. On GitHub, `.github/workflows/security.yml` also scans dependencies (pip-audit) and the git history (gitleaks) on every push and every week, or by hand (Actions → Security and tests → Run workflow). Made-up test values the secret scan flags are listed in `.gitleaksignore`. Dependabot opens update pull requests.
 
 - **Secrets:**
   - They live only in `.env`, which git ignores, and are never in the code or its history.

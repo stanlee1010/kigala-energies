@@ -1,12 +1,15 @@
-# On every push / pull request and every Monday:
+# On every push / pull request, every Monday, and by hand (Actions -> Security and tests -> Run workflow):
 #   * scan the Python dependencies for known vulnerabilities (pip-audit)
-#   * scan the git history for leaked secrets (gitleaks)
+#   * scan the git history for leaked secrets (gitleaks): pushes and pull requests scan their own
+#     commits; Monday and by-hand runs scan the whole history. Findings that are not secrets are
+#     listed in .gitleaksignore (test files only).
 #   * run the test suite (includes the security tests)
 name: Security and tests
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
   schedule:
     - cron: "0 5 * * 1"
 
