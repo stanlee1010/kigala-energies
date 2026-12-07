@@ -226,7 +226,8 @@ def create_app(config_class=Config):
                                     "geolocation=(), microphone=(), payment=(), usb=(), camera=(self)")
         response.headers.setdefault(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/chart.js@4.4.4/; "
+            # Scripts only from this site: Chart.js is kept in frontend/js/vendor (saved for offline use).
+            "default-src 'self'; script-src 'self'; "
             "style-src 'self' 'unsafe-inline'; font-src 'self'; "
             "img-src 'self' data: blob:; connect-src 'self'; "
             "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'")

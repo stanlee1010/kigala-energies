@@ -21,6 +21,8 @@
   <link rel="stylesheet" href="/css/style.css">
   <link rel="stylesheet" href="/css/forms.css">
   <link rel="stylesheet" href="/css/dashboard.css">
+  <!-- Draw the page only once its menu and top bar are in place (Chrome/Edge): no blank frame. -->
+  <link rel="expect" href="#page-drawn" blocking="render">
 </head>
 <body>
   <div class="shell" id="shell">
@@ -33,5 +35,6 @@
   <script src="/js/app.js"></script>
   <script src="/js/validation.js"></script>
   <script src="/js/pages/manager-alerts.js"></script>
+  <div id="page-drawn" hidden></div>
 </body>
 </html>

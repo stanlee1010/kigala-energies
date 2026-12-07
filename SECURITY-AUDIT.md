@@ -136,6 +136,10 @@ until the system is used here.
   - the director's figures.
 - **Logged out:** every saved answer is deleted when the server answers "logged out". The cache
   version was raised to v5.
+- **Page copies** (`frontend/js/app.js`, added Dec 2026 so pages open at once): the last view of a
+  page is kept only in that browser tab (sessionStorage), for 20 minutes (less than the idle logout),
+  never for the password page and never with typed passwords. Copies are deleted on log out, when the
+  server answers "logged out", on switching station and when the tab is closed.
 - **Idle logout:** managers and the director are logged out after 30 minutes without use
   (`IDLE_MINUTES`, `auth/__init__.py::_left_idle`).
   - The clock the page asks for every 5 minutes does not count as use.
@@ -171,7 +175,8 @@ If `TWO_STEP_KEY` is lost or changed, everyone's 2-step login must be reset.
 
 - Every route is limited to the user's own station.
 - Anti-CSRF header.
-- Content Security Policy, with an integrity hash on Chart.js.
+- Content Security Policy: scripts from this site only. Chart.js is kept in the site (since Dec 2026),
+  with its integrity hash.
 - Uploads are checked by their real contents.
 - Excel and PDF exports are escaped.
 - No database query is built from user text.

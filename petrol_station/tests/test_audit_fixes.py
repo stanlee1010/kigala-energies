@@ -131,11 +131,11 @@ def test_a_password_reset_clears_earlier_wrong_guesses(app, manager):
     assert device.post("/api/auth/login", json={"username": "asha01", "password": "Reset@2026a"}).status_code == 200
 
 
-# F-12 · scripts only from this site and the one chart file -------------------------------------------
-def test_scripts_are_allowed_only_from_this_site_and_the_chart_file(app):
+# F-12 · scripts only from this site (Chart.js is served from frontend/js/vendor) ----------------------
+def test_scripts_are_allowed_only_from_this_site(app):
     csp = app.test_client().get("/login.html").headers["Content-Security-Policy"]
     script_src = next(p for p in csp.split(";") if p.strip().startswith("script-src")).split()[1:]
-    assert script_src == ["'self'", "https://cdn.jsdelivr.net/npm/chart.js@4.4.4/"]
+    assert script_src == ["'self'"]
 
 
 # F-13 · passwords people guess first are refused ------------------------------------------------------

@@ -104,3 +104,34 @@ def test_service_worker_saves_every_page_and_script():
              if f.suffix in (".html", ".js", ".css") and f.name not in ("sw.js", "training.html", "training.js")}   # training: no service worker
     assert files - listed == set(), "add these to PRECACHE in sw.js"
     assert all((front / u.lstrip("/")).is_file() for u in listed)
+
+
+def test_pages_with_the_menu_are_drawn_with_it_from_the_first_frame():
+    """No blank frame between pages: the browser waits to show a page until its scripts have drawn the
+    menu and top bar (app.js draws them before the page's data arrives)."""
+    for page in PAGES:
+        html = page.read_text(encoding="utf-8")
+        if 'id="shell"' not in html:
+            continue
+        name = page.relative_to(FRONT).as_posix()
+        head, body = html.split("</head>")
+        assert '<link rel="expect" href="#page-drawn" blocking="render">' in head, name
+        assert re.search(r'<script src="[^"]+"></script>\s*<div id="page-drawn" hidden></div>\s*</body>', body), name
+
+
+def test_scripts_come_from_this_site_only_and_chart_js_is_unchanged():
+    import base64
+    import hashlib
+    for page in PAGES:
+        for src in re.findall(r'<script[^>]*\ssrc="([^"]+)"', page.read_text(encoding="utf-8")):
+            assert not re.match(r"([a-z][a-z0-9+.-]*:|//)", src, re.I), (page.name, src)   # no other site
+    chart = FRONT / "js" / "vendor" / "chart-4.4.4.umd.min.js"
+    digest = "sha384-" + base64.b64encode(hashlib.sha384(chart.read_bytes()).digest()).decode()
+    for name in ("dashboard.html", "director/index.html"):
+        assert f'<script src="/js/vendor/chart-4.4.4.umd.min.js" integrity="{digest}"></script>' in \
+            (FRONT / name).read_text(encoding="utf-8"), name
+
+
+def test_no_fading_between_pages():
+    css = (FRONT / "css" / "style.css").read_text(encoding="utf-8")
+    assert "@view-transition" not in css and "content-in" not in css
