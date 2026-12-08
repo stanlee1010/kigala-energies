@@ -31,6 +31,8 @@ class ProcessedRequest(db.Model):
 
     Saved in the same transaction as the change itself, so a save is applied exactly once
     even if the device sends it again (e.g. the reply was lost on a weak connection).
+    Kept per person: "<user id>:<SHA-256 of the key>" (app.py::save_once_key). Keys saved before
+    Dec 2026 are kept as sent, until they are forgotten after 60 days.
     """
 
     __tablename__ = "processed_requests"

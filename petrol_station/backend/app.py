@@ -42,6 +42,15 @@ class JSONProvider(DefaultJSONProvider):
 
 
 IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9-]{16,64}")
+# The saves a phone may keep offline and send again (QUEUEABLE in js/app.js): only these use the key.
+SAVED_ONCE = {"shifts.save_reading", "shifts.save_online", "expenses.save_shift_expenses",
+              "expenses.save_my_expense_sheet"}
+
+
+def save_once_key(user_id, key):
+    """How a save's Idempotency-Key is kept: per person, so one person's keys never touch another
+    person's saves. ":" is never in a key a device sends, so the two forms never mix."""
+    return f"{user_id}:{hashlib.sha256(key.encode()).hexdigest()}"[:64]
 
 # Passwords and keys anyone can read in this project's code and documentation.
 KNOWN_PASSWORDS = frozenset({"ChangeMe123!", "Director123!"})
@@ -292,15 +301,24 @@ def create_app(config_class=Config):
     @app.before_request
     def apply_each_save_once():
         key = request.headers.get("Idempotency-Key")
-        if not key or request.method not in STATE_CHANGING or not request.path.startswith("/api/"):
+        # Only on the saves a phone may send again (SAVED_ONCE), and only for a signed-in person:
+        # anywhere else the key is ignored, so nobody can fill the table without signing in.
+        if not key or request.method != "PUT" or request.endpoint not in SAVED_ONCE:
             return None
         if not IDEMPOTENCY_KEY.fullmatch(key):
             return jsonify({"error": "Invalid Idempotency-Key"}), 400
+        from .auth import current_user
+        me = current_user()           # first: it may save the time of use, which must not save the key
+        if me is None:
+            return None               # the save itself answers (log in again)
         from .models import ProcessedRequest
-        if db.session.get(ProcessedRequest, key) is not None:
+        mine = save_once_key(me.id, key)
+        # Keys saved before Dec 2026 were kept as sent: a save sent again after the update still
+        # finds them. (They are all forgotten 60 days later; this second look can go after Feb 2027.)
+        if db.session.get(ProcessedRequest, mine) is not None or db.session.get(ProcessedRequest, key) is not None:
             return jsonify({"ok": True, "already_saved": True})      # sent again: already applied
         now = int(time.time())
-        db.session.add(ProcessedRequest(key=key, created_at=now))
+        db.session.add(ProcessedRequest(key=mine, created_at=now))
         if now % 50 == 0:   # now and then: forget keys older than 60 days
             db.session.query(ProcessedRequest).filter(ProcessedRequest.created_at < now - 60 * 86400).delete()
         return None
