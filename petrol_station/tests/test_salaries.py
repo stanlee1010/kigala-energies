@@ -3,11 +3,11 @@ from datetime import timedelta
 
 from backend.services.clock import today_local
 
-from .conftest import login
+from .conftest import login, add_staff
 
 
 def _staff(app, manager, username="asha01", name="Asha"):
-    uid = manager.post("/api/users", json={"full_name": name, "username": username, "password": "Temp@1234"}).json["user"]["id"]
+    uid = add_staff(app, manager, name, username).json["user"]["id"]
     client = login(app, username, "Temp@1234")
     client.post("/api/auth/change-password", json={"current_password": "Temp@1234", "new_password": "Asha@12345x"})
     return uid, client

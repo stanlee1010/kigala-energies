@@ -60,6 +60,37 @@
 .alert-item__title { font-weight: 800; letter-spacing: .01em; }
 .alert-item__msg { font-size: .9rem; }
 .alert-item__meta { font-size: .78rem; color: var(--muted); margin-top: .2rem; }
+.alert-item.is-new { box-shadow: 0 0 0 2px var(--info-soft); }
+.new-dot { display: inline-block; width: .6rem; height: .6rem; margin-right: .4rem; border-radius: 50%;
+  background: var(--info); vertical-align: middle; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ------------------------------------------------------------ messages */
+
+.msg-list { display: flex; flex-direction: column; gap: .5rem; }
+.msg { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); padding: .75rem 1rem; }
+.msg.is-new { border-left: 5px solid var(--info); }
+.msg__head { display: flex; flex-wrap: wrap; gap: .2rem .8rem; align-items: baseline; justify-content: space-between; }
+.msg__who { font-weight: 700; }
+.msg__meta { font-size: .78rem; color: var(--muted); }
+.msg__body { margin: .4rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg__actions { margin-top: .5rem; }
+.msg-compose textarea { min-height: 7rem; }
+
+/* ------------------------------------------------- staff sign-in details */
+
+.sign-in-card { border: 2px dashed var(--brand); border-radius: var(--radius-sm); padding: .8rem 1rem; }
+.sign-in-card + .sign-in-card { margin-top: .6rem; }
+.sign-in-card dl { display: grid; grid-template-columns: auto 1fr; gap: .2rem .8rem; margin: .4rem 0 0; }
+.sign-in-card dt { color: var(--muted); }
+.sign-in-card dd { margin: 0; font-family: ui-monospace, Consolas, monospace; font-size: 1.05rem; overflow-wrap: anywhere; }
+@media print {
+  body.printing-sign-ins > *:not(.modal-layer) { display: none !important; }
+  body.printing-sign-ins .modal-layer { position: static; background: none; }
+  body.printing-sign-ins .modal { box-shadow: none; max-width: none; }
+  body.printing-sign-ins .modal__head button, body.printing-sign-ins .modal__foot, body.printing-sign-ins .no-print { display: none !important; }
+  .sign-in-card { break-inside: avoid; }
+}
 
 /* ---------------------------------------------------------- stock gauges */
 

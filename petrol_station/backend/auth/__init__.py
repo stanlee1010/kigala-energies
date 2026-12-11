@@ -20,7 +20,7 @@ TWO_STEP_ROLES = ("MANAGER", "DIRECTOR")
 # Logged out after IDLE_MINUTES without use. Requests the page makes by itself (the clock, every
 # 5 minutes; the station checks) do not count as use; the page reports typing and clicking (app.js).
 IDLE_ROLES = ("MANAGER", "DIRECTOR")
-BACKGROUND_ENDPOINTS = {"dashboard.server_time", "dashboard.run_station_checks"}
+BACKGROUND_ENDPOINTS = {"dashboard.server_time", "dashboard.run_station_checks", "messages.counts"}
 NOTE_USE_EVERY = timedelta(seconds=60)
 
 

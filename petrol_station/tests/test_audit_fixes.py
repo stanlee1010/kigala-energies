@@ -4,7 +4,7 @@ from pathlib import Path
 
 from backend.extensions import db
 
-from .conftest import browser_client, login
+from .conftest import browser_client, login, add_staff
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,8 +15,8 @@ def _device(app, ip):
     return client
 
 
-def _new_staff(manager, username="asha01", password="Temp@1234"):
-    return manager.post("/api/users", json={"full_name": "Asha", "username": username, "password": password}).json["user"]["id"]
+def _new_staff(app, manager, username="asha01", password="Temp@1234"):
+    return add_staff(app, manager, "Asha", username, password).json["user"]["id"]
 
 
 # F-01 · only public/ is published as plain files on Vercel (never the server code) -----------------
@@ -27,7 +27,7 @@ def test_only_a_harmless_public_folder_is_published_as_files():
 
 # F-02 · a temporary password only allows changing it ---------------------------------------------
 def test_temporary_password_only_allows_changing_it(app, manager):
-    _new_staff(manager)
+    _new_staff(app, manager)
     asha = login(app, "asha01", "Temp@1234", first_login=True)
     r = asha.get("/api/staff/my-shift")
     assert r.status_code == 403 and r.json["must_change_password"] is True
@@ -39,10 +39,11 @@ def test_temporary_password_only_allows_changing_it(app, manager):
 
 
 def test_a_reset_password_is_temporary_again(app, manager):
-    uid = _new_staff(manager)
+    uid = _new_staff(app, manager)
     asha = login(app, "asha01", "Temp@1234")
-    manager.post(f"/api/users/{uid}/reset-password", json={"password": "Reset@2026a"})
-    again = login(app, "asha01", "Reset@2026a", first_login=True)
+    new = manager.post(f"/api/users/{uid}/reset-password").json["sign_in"]      # made by the server
+    assert new["username"] == "asha@kigalaenergy.com"                          # an old username is switched too
+    again = login(app, new["username"], new["password"], first_login=True)
     assert again.get("/api/staff/my-shift").status_code == 403
     assert asha.get("/api/staff/my-shift").status_code == 401      # the old session ended with the reset
 
@@ -50,17 +51,16 @@ def test_a_reset_password_is_temporary_again(app, manager):
 # F-03 · no resetting one's own password without the current one ---------------------------------
 def test_manager_cannot_reset_own_password_but_can_reset_staff(app, manager):
     me = manager.get("/api/auth/me").json["user"]["id"]
-    r = manager.post(f"/api/users/{me}/reset-password", json={"password": "Hijack@2026x"})
+    r = manager.post(f"/api/users/{me}/reset-password")
     assert r.status_code == 403 and "Change password" in r.json["error"]
-    assert browser_client(app).post("/api/auth/login",
-                                    json={"username": "manager", "password": "Hijack@2026x"}).status_code == 401
-    uid = _new_staff(manager)
-    assert manager.post(f"/api/users/{uid}/reset-password", json={"password": "Reset@2026a"}).status_code == 200
+    assert login(app, "manager", "ChangeMe123!").get("/api/auth/me").status_code == 200   # unchanged
+    uid = _new_staff(app, manager)
+    assert manager.post(f"/api/users/{uid}/reset-password").status_code == 200
 
 
 # F-05 · logging out ends the session on the server (copies of the cookie stop working) -----------
 def test_logout_ends_the_session_even_for_a_copied_cookie(app, manager):
-    _new_staff(manager)
+    _new_staff(app, manager)
     phone = login(app, "asha01", "Temp@1234")
     other_device = login(app, "asha01", "Temp@1234")
     copied = browser_client(app)
@@ -74,7 +74,7 @@ def test_logout_ends_the_session_even_for_a_copied_cookie(app, manager):
 
 # F-09 · made-up usernames behave exactly like real ones --------------------------------------------
 def test_unknown_usernames_take_as_long_and_get_the_same_waits(app, manager):
-    _new_staff(manager)
+    _new_staff(app, manager)
     def avg(username, ip, n=3):
         client, start = _device(app, ip), time.perf_counter()
         for _ in range(n):
@@ -95,7 +95,7 @@ def test_unknown_usernames_take_as_long_and_get_the_same_waits(app, manager):
 
 # F-10 · someone guessing cannot lock the real person out --------------------------------------------
 def test_guessing_from_one_device_does_not_lock_the_owner_out(app, manager):
-    _new_staff(manager)
+    _new_staff(app, manager)
     attacker = _device(app, "10.9.9.9")
     for _ in range(5):
         attacker.post("/api/auth/login", json={"username": "asha01", "password": "guess123"})
@@ -105,7 +105,7 @@ def test_guessing_from_one_device_does_not_lock_the_owner_out(app, manager):
 
 
 def test_guessing_spread_over_many_devices_locks_the_account_for_a_while(app, manager):
-    _new_staff(manager)
+    _new_staff(app, manager)
     answers = []
     for n in range(7):                         # each device is made to wait after 3 guesses: 7 x 3 > 20
         device = _device(app, f"10.1.0.{n}")
@@ -123,12 +123,14 @@ def test_guessing_spread_over_many_devices_locks_the_account_for_a_while(app, ma
 
 
 def test_a_password_reset_clears_earlier_wrong_guesses(app, manager):
-    uid = _new_staff(manager)
+    made = add_staff(app, manager, "Asha").json                        # signs in as asha@kigalaenergy.com
+    name = made["sign_in"]["username"]
     device = _device(app, "10.2.0.1")
     for _ in range(5):
-        device.post("/api/auth/login", json={"username": "asha01", "password": "guess123"})
-    manager.post(f"/api/users/{uid}/reset-password", json={"password": "Reset@2026a"})
-    assert device.post("/api/auth/login", json={"username": "asha01", "password": "Reset@2026a"}).status_code == 200
+        device.post("/api/auth/login", json={"username": name, "password": "guess123"})
+    new = manager.post(f"/api/users/{made['user']['id']}/reset-password").json["sign_in"]
+    assert new["username"] == name                                     # a made name is kept
+    assert device.post("/api/auth/login", json={"username": name, "password": new["password"]}).status_code == 200
 
 
 # F-12 · scripts only from this site (Chart.js is served from frontend/js/vendor) ----------------------
@@ -140,8 +142,10 @@ def test_scripts_are_allowed_only_from_this_site(app):
 
 # F-13 · passwords people guess first are refused ------------------------------------------------------
 def test_easy_passwords_are_refused(app, manager):
+    add_staff(app, manager, "Asha", "asha01")
+    asha = login(app, "asha01", "Temp@1234")
     for bad in ("Password1", "password123", "Asha01pass", "Kigala123"):
-        r = manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": bad})
+        r = asha.post("/api/auth/change-password", json={"current_password": "Temp@1234", "new_password": bad})
         assert r.status_code == 400, bad
     r = manager.post("/api/auth/change-password", json={"current_password": "ChangeMe123!", "new_password": "Short123x"})
     assert r.status_code == 400 and "10 characters" in r.json["error"]      # managers: 10 or more
@@ -215,7 +219,7 @@ def test_two_step_ticket_cannot_be_forged_or_outlive_a_password_change(app, mana
 
 
 def test_staff_cannot_use_two_step_and_turning_it_off_needs_password_and_code(app, manager):
-    _new_staff(manager)
+    _new_staff(app, manager)
     asha = login(app, "asha01", "Temp@1234")
     assert asha.post("/api/auth/two-step/setup", json={"password": "Temp@1234"}).status_code == 403
     secret = _turn_on(manager)
@@ -238,7 +242,7 @@ def test_director_resets_a_managers_two_step_after_a_lost_phone(app, manager):
 
 # Rate limit per signed-in account (on top of the per-device limit) -----------------------------------
 def test_one_account_is_rate_limited_across_all_its_devices(app, manager):
-    _new_staff(manager)
+    _new_staff(app, manager)
     phone, tablet = login(app, "asha01", "Temp@1234"), login(app, "asha01", "Temp@1234")
     phone.environ_base["REMOTE_ADDR"], tablet.environ_base["REMOTE_ADDR"] = "10.6.0.1", "10.6.0.2"
     app.config["API_USER_RATE_LIMIT"] = 4
@@ -253,8 +257,10 @@ def test_one_account_is_rate_limited_across_all_its_devices(app, manager):
 def test_passwords_need_a_capital_a_number_and_a_special_character(app, manager):
     cases = {"temp@1234": "a capital letter", "Temp@abcd": "a number", "Temp12345": "a special character",
              "abcdefgh": "a capital letter, a number and a special character", "Te@1": "at least 8 characters"}
+    add_staff(app, manager, "Asha", "asha01")
+    asha = login(app, "asha01", "Temp@1234")
     for password, expected in cases.items():
-        r = manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": password})
+        r = asha.post("/api/auth/change-password", json={"current_password": "Temp@1234", "new_password": password})
         assert r.status_code == 400 and expected in r.json["error"], (password, r.json)
-    ok = manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": "Temp@1234"})
-    assert ok.status_code == 201
+    ok = asha.post("/api/auth/change-password", json={"current_password": "Temp@1234", "new_password": "Asha@2026x"})
+    assert ok.status_code == 200

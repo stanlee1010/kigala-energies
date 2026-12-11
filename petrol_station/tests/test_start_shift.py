@@ -1,9 +1,9 @@
 """Staff press "Start shift" and are put on the shift that is running now (by the server clock)."""
-from .conftest import login
+from .conftest import login, add_staff
 
 
 def _staff(app, manager, username):
-    manager.post("/api/users", json={"full_name": username.title(), "username": username, "password": "Temp@1234"})
+    add_staff(app, manager, username.title(), username)
     return login(app, username, "Temp@1234")
 
 

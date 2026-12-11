@@ -141,11 +141,11 @@ def create_app(config_class=Config):
         _tune_sqlite(db.engine)
 
     from .auth.routes import bp as auth_bp
-    from .routes import (alerts, capital, dashboard, demo, director, expenses, fuel, government, oversight, pumps,
-                         refills, reports, roster, salaries, shifts, tanks, users)
+    from .routes import (alerts, capital, dashboard, demo, director, expenses, fuel, government, messages, oversight,
+                         pumps, refills, reports, roster, salaries, shifts, tanks, users)
     app.register_blueprint(auth_bp)
     for module in (users, pumps, tanks, fuel, capital, shifts, roster, refills, expenses, salaries, government, alerts,
-                   dashboard, reports, director, oversight, demo):
+                   messages, dashboard, reports, director, oversight, demo):
         app.register_blueprint(module.bp)
 
     STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}

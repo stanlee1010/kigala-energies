@@ -707,3 +707,33 @@ CREATE TABLE shift_staff_pumps (
 	FOREIGN KEY(shift_staff_id) REFERENCES shift_staff (id) ON DELETE CASCADE, 
 	FOREIGN KEY(pump_id) REFERENCES pumps (id)
 );
+
+CREATE TABLE warnings_read (
+	user_id INTEGER NOT NULL, 
+	station_id INTEGER NOT NULL, 
+	upto_id INTEGER NOT NULL, 
+	PRIMARY KEY (user_id, station_id), 
+	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE, 
+	FOREIGN KEY(station_id) REFERENCES stations (id)
+);
+
+CREATE TABLE messages (
+	id SERIAL NOT NULL, 
+	sender_id INTEGER NOT NULL, 
+	to_station_id INTEGER, 
+	to_group VARCHAR(20), 
+	body TEXT NOT NULL, 
+	created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(sender_id) REFERENCES users (id), 
+	FOREIGN KEY(to_station_id) REFERENCES stations (id)
+);
+
+CREATE TABLE message_recipients (
+	message_id INTEGER NOT NULL, 
+	user_id INTEGER NOT NULL, 
+	read_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (message_id, user_id), 
+	FOREIGN KEY(message_id) REFERENCES messages (id) ON DELETE CASCADE, 
+	FOREIGN KEY(user_id) REFERENCES users (id)
+);

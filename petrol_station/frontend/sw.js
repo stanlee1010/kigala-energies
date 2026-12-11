@@ -16,7 +16,7 @@ const META = `meta-${VERSION}`;   // which saved copy of the site is in use, and
 // Every page of the system, so each opens at once even the first time (tests/test_site_basics.py
 // checks that new pages are added here).
 const PRECACHE = [
-  "/login.html", "/change-password.html", "/404.html", "/privacy.html", "/index.html", "/dashboard.html",
+  "/login.html", "/change-password.html", "/404.html", "/privacy.html", "/index.html", "/dashboard.html", "/messages.html",
   "/staff/index.html", "/staff/records.html", "/staff/refill.html", "/staff/salary.html",
   "/manager/alerts.html", "/manager/salaries.html", "/manager/government.html", "/manager/audit.html", "/manager/capital.html", "/manager/expenses.html",
   "/manager/prices.html", "/manager/pumps.html", "/manager/refills.html", "/manager/reports.html",
@@ -24,7 +24,7 @@ const PRECACHE = [
   "/director/index.html", "/director/managers.html", "/director/stations.html", "/director/oversight.html",
   "/css/style.css", "/css/forms.css", "/css/dashboard.css",
   "/js/app.js", "/js/validation.js", "/js/dashboard.js", "/js/vendor/chart-4.4.4.umd.min.js",
-  "/js/pages/login.js", "/js/pages/change-password.js", "/js/pages/index.js",
+  "/js/pages/login.js", "/js/pages/change-password.js", "/js/pages/index.js", "/js/pages/messages.js",
   "/js/pages/staff-shift.js", "/js/pages/staff-records.js", "/js/pages/staff-refill.js", "/js/pages/staff-salary.js",
   "/js/pages/manager-salaries.js", "/js/pages/manager-government.js",
   "/js/pages/manager-alerts.js", "/js/pages/manager-audit.js", "/js/pages/manager-capital.js",

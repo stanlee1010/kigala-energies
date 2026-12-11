@@ -25,11 +25,11 @@
   <main class="auth-page auth-page--brand">
     <div class="card auth-card">
       <h1 id="station-name">Petrol Station</h1>
-      <p class="muted" id="login-hint">Sign in with the username and password given to you by the manager.</p>
+      <p class="muted" id="login-hint">Sign in with the email (for example asha.juma@kigalaenergy.com) and password given to you by the manager.</p>
       <form id="login-form" class="stack" novalidate>
         <div class="field">
-          <label for="username">Username</label>
-          <input class="input" id="username" name="username" autocomplete="username" autocapitalize="none" required>
+          <label for="username">Email or username</label>
+          <input class="input" id="username" name="username" type="text" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" required>
         </div>
         <div class="field">
           <label for="password">Password</label>

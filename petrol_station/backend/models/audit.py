@@ -43,6 +43,17 @@ class Alert(SerializerMixin, db.Model):
         return data
 
 
+class WarningsRead(db.Model):
+    """Warnings a manager has seen at one station: every warning up to `upto_id` is read
+    ("Mark all read"). Only what is NEW changes; warnings stay open until fixed or resolved."""
+
+    __tablename__ = "warnings_read"
+
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    station_id = db.Column(db.Integer, db.ForeignKey("stations.id"), primary_key=True)
+    upto_id = db.Column(db.Integer, nullable=False, default=0)
+
+
 class AuditLog(SerializerMixin, db.Model):
     """Append-only history: who did what, when, previous value, new value and why."""
 

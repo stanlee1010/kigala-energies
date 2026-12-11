@@ -7,7 +7,7 @@ from backend.calculations.periods import period_bounds, period_label
 from backend.services.clock import now_local, today_local
 from backend.services.periods import ensure_periods
 
-from .conftest import login
+from .conftest import login, add_staff
 
 
 def open_alerts(app, alert_type):
@@ -16,7 +16,7 @@ def open_alerts(app, alert_type):
 
 
 def setup_station(app, manager):
-    r = manager.post("/api/users", json={"full_name": "John Mushi", "username": "john01", "password": "Temp@1234", "role": "STAFF"})
+    r = add_staff(app, manager, "John Mushi", "john01", role="STAFF")
     assert r.status_code == 201, r.json
     john_id = r.json["user"]["id"]
     fuels = {f["code"]: f["id"] for f in manager.get("/api/fuel-types").json["fuel_types"]}

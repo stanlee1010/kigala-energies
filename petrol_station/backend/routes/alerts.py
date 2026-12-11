@@ -1,9 +1,10 @@
 """Warnings and audit log (manager)."""
 from flask import Blueprint, jsonify, request
+from sqlalchemy.exc import IntegrityError
 
 from ..auth import current_user, manager_required
 from ..extensions import db
-from ..models import Alert, AuditLog, User
+from ..models import Alert, AuditLog, User, WarningsRead
 from ..services import alerts, audit, director_checks
 from ..services.director_checks import DIRECTOR_KINDS
 from .common import ApiError, body, date_field, get_or_404, limit_arg, optional_text
@@ -11,6 +12,21 @@ from .common import ApiError, body, date_field, get_or_404, limit_arg, optional_
 bp = Blueprint("alerts", __name__, url_prefix="/api")
 
 SEVERITY_ORDER = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
+
+
+def _read_upto(me):
+    """Warnings up to this id are read by this manager at the station worked on now."""
+    row = db.session.get(WarningsRead, (me.id, me.station_id))
+    return row.upto_id if row else 0
+
+
+def new_warnings(me):
+    """(how many, any urgent) open warnings this manager has not read yet: the menu counter."""
+    rows = (db.session.query(Alert.severity, db.func.count(Alert.id))
+            .filter(Alert.station_id == me.station_id, Alert.is_resolved.is_(False),
+                    Alert.alert_type.not_in(DIRECTOR_KINDS), Alert.id > _read_upto(me))
+            .group_by(Alert.severity).all())
+    return sum(n for _, n in rows), any(sev == "CRITICAL" for sev, _ in rows)
 
 
 @bp.get("/alerts")
@@ -31,8 +47,32 @@ def list_alerts():
     counts = dict(db.session.query(Alert.alert_type, db.func.count(Alert.id))
                   .filter_by(station_id=me.station_id, is_resolved=False)
                   .filter(Alert.alert_type.not_in(DIRECTOR_KINDS)).group_by(Alert.alert_type).all())
-    return jsonify({"alerts": [dict(a.to_dict(), resolved_by_name=names.get(a.resolved_by)) for a in rows],
-                    "open_counts": counts})
+    upto = _read_upto(me)
+    listed = [dict(a.to_dict(), resolved_by_name=names.get(a.resolved_by), is_new=not a.is_resolved and a.id > upto)
+              for a in rows]
+    new, urgent = new_warnings(me)
+    return jsonify({"alerts": listed, "open_counts": counts, "new_count": new, "new_urgent": urgent})
+
+
+@bp.post("/alerts/read-all")
+@manager_required
+def read_all_warnings():
+    """"Mark all read": every warning at this station so far is no longer new for this manager.
+    Nothing is resolved: open warnings stay open (and listed) until fixed or resolved with a note."""
+    me = current_user()
+    top = db.session.query(db.func.max(Alert.id)).filter(Alert.station_id == me.station_id).scalar() or 0
+    for _ in range(2):                    # two tabs at once: the second one finds the row the first added
+        row = db.session.get(WarningsRead, (me.id, me.station_id))
+        if row is None:
+            row = WarningsRead(user_id=me.id, station_id=me.station_id, upto_id=0)
+            db.session.add(row)
+        row.upto_id = max(row.upto_id or 0, top)
+        try:
+            db.session.commit()
+            break
+        except IntegrityError:
+            db.session.rollback()
+    return jsonify({"ok": True, "new_count": 0})
 
 
 @bp.get("/alerts/urgency")
