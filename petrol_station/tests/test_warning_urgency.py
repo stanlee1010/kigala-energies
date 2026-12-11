@@ -2,7 +2,7 @@
 from backend.extensions import db
 from backend.services import alerts
 
-from .conftest import login
+from .conftest import login, add_staff
 
 
 def _raise(app, kind, key="test", severity="WARNING"):
@@ -50,7 +50,7 @@ def test_bad_choices_and_staff_are_refused(app, manager):
     assert manager.put("/api/alerts/urgency", json={"urgent": {"MADE_UP": True}}).status_code == 400
     assert manager.put("/api/alerts/urgency", json={"urgent": ["LOW_STOCK"]}).status_code == 400
     assert manager.put("/api/settings", json={"settings": {"urgent_warnings": "{}"}}).status_code in (200, 400)
-    manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": "Temp@1234"})
+    add_staff(app, manager, "Asha", "asha01")
     asha = login(app, "asha01", "Temp@1234")
     assert asha.get("/api/alerts/urgency").status_code == 403
     assert asha.put("/api/alerts/urgency", json={"urgent": {"LOW_STOCK": False}}).status_code == 403

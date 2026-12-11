@@ -2,7 +2,7 @@
 the director removing / restoring stations."""
 from datetime import date, timedelta
 
-from .conftest import login
+from .conftest import add_staff, login
 
 
 def _types(client):
@@ -11,8 +11,7 @@ def _types(client):
 
 def test_staff_choose_next_weeks_shift_from_monday(app, manager):
     types = _types(manager)
-    manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": "Temp@1234",
-                                     "shift_type_id": types["MORNING"]})          # regular shift: Morning
+    add_staff(app, manager, "Asha", "asha01", shift_type_id=types["MORNING"])     # regular shift: Morning
     asha = login(app, "asha01", "Temp@1234")
     w = asha.get("/api/staff/week-choice").json
     monday = date.fromisoformat(w["next_week"]["start"])
@@ -74,8 +73,7 @@ def test_director_adds_removes_and_restores_a_station(app, manager):
                                                   "station_ids": [main["id"], second["id"]]})
     neema = login(app, "neema", "Temp@1234")
     neema.post("/api/auth/station", json={"station_id": second["id"]})
-    neema.post("/api/users", json={"full_name": "Juma", "username": "juma01", "password": "Temp@1234",
-                                   "station_id": second["id"]})
+    add_staff(app, neema, "Juma", "juma01", station_id=second["id"])
     juma = login(app, "juma01", "Temp@1234")
 
     r = director.post(f"/api/director/stations/{second['id']}/remove", json={"reason": "Lease ended"})

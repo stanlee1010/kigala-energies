@@ -11,7 +11,7 @@ from backend.app import check_production_secrets, create_app
 from backend.config import TestConfig
 from backend.extensions import db
 
-from .conftest import login
+from .conftest import login, add_staff
 from .test_audit_fixes import _code, _device, _turn_on
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +22,7 @@ def director(app):
 
 
 def _staff(app, manager, username="asha01"):
-    manager.post("/api/users", json={"full_name": "Asha", "username": username, "password": "Temp@1234"})
+    add_staff(app, manager, "Asha", username)
     return login(app, username, "Temp@1234")
 
 

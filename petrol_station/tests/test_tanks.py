@@ -1,7 +1,7 @@
 """Storage tanks: two by default, manager changes the number, levels follow refills and pump sales."""
 from backend.services.clock import now_local
 
-from .conftest import login
+from .conftest import login, add_staff
 
 
 def tank_by_name(manager, name):
@@ -29,7 +29,7 @@ def test_refill_into_a_tank_and_levels(app, manager):
     manager.post("/api/stock/adjustments", json={"fuel_type_id": fuels["DIESEL"], "tank_id": tank1["id"],
                                                  "adjustment_type": "OPENING_BALANCE", "quantity_litres": 5000,
                                                  "cost_per_litre": 2500, "reason": "dip"})
-    manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": "Temp@1234"})
+    add_staff(app, manager, "Asha", "asha01")
     asha = login(app, "asha01", "Temp@1234")
     staff_tanks = asha.get("/api/tanks").json["tanks"]
     assert {t["name"] for t in staff_tanks} >= {"Diesel Tank 1", "Diesel Tank 2"}

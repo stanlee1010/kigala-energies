@@ -1,5 +1,5 @@
 """Several locations, managers with several stations, and the director portal."""
-from .conftest import login
+from .conftest import add_staff, login
 
 
 def director(app):
@@ -33,18 +33,15 @@ def test_director_adds_station_and_manager_with_two_stations(app, manager):
     assert {t["name"] for t in neema.get("/api/tanks").json["tanks"]} == {"Diesel Tank 1", "Petrol Tank 1"}
 
     # Workers are created at a chosen location.
-    r = neema.post("/api/users", json={"full_name": "Juma", "username": "juma01", "password": "Temp@1234",
-                                       "station_id": mbezi["id"]})
+    r = add_staff(app, neema, "Juma", "juma01", station_id=mbezi["id"])
     assert r.status_code == 201 and r.json["user"]["station_id"] == mbezi["id"]
     listing = neema.get("/api/users").json
     juma = next(u for u in listing["users"] if u["username"] == "juma01")
     assert juma["station_name"] == "Kigala Mbezi"
 
     # Managers cannot create managers or reach a station they do not run.
-    assert neema.post("/api/users", json={"full_name": "X", "username": "xmgr", "password": "Temp@1234",
-                                          "role": "MANAGER"}).status_code == 403
-    assert manager.post("/api/users", json={"full_name": "Y", "username": "yy01", "password": "Temp@1234",
-                                            "station_id": mbezi["id"]}).status_code == 403
+    assert neema.post("/api/users", json={"full_name": "X", "role": "MANAGER"}).status_code == 403
+    assert manager.post("/api/users", json={"full_name": "Y", "station_id": mbezi["id"]}).status_code == 403
     assert manager.post("/api/auth/station", json={"station_id": mbezi["id"]}).status_code == 403
 
     # Portals are separate.

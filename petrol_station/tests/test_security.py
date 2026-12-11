@@ -11,7 +11,7 @@ from backend.extensions import db
 from backend.models import User
 from backend.reports.exporters import safe_text, to_excel
 
-from .conftest import browser_client, login
+from .conftest import browser_client, login, add_staff
 
 PUBLIC_API = {("POST", "/api/auth/login"), ("POST", "/api/auth/logout"), ("GET", "/api/demo/info"),
               ("POST", "/api/demo/reset"), ("POST", "/api/demo/login"),   # demo ones: 403 off the training portal
@@ -46,7 +46,7 @@ def test_every_api_route_requires_login(app):
 
 
 def test_roles_are_enforced_on_the_server(app, manager):
-    manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": "Temp@1234"})
+    add_staff(app, manager, "Asha", "asha01")
     asha = login(app, "asha01", "Temp@1234")
     for method, url in (("GET", "/api/users"), ("GET", "/api/stock/current"), ("GET", "/api/capital"),
                         ("GET", "/api/audit"), ("POST", "/api/prices"), ("GET", "/api/director/overview"),
@@ -73,7 +73,7 @@ def test_records_of_another_station_cannot_be_opened_by_id(app, manager):
 
 def test_staff_only_see_their_own_refills_and_expenses(app, manager):
     for u in ("asha01", "baraka02"):
-        manager.post("/api/users", json={"full_name": u, "username": u, "password": "Temp@1234"})
+        add_staff(app, manager, u, u)
     asha, baraka = login(app, "asha01", "Temp@1234"), login(app, "baraka02", "Temp@1234")
     day = asha.get("/api/time").json["now"][:10]
     e = asha.post("/api/expenses", json={"category_name": "Water", "description": "x", "amount": 100,
@@ -85,12 +85,11 @@ def test_staff_only_see_their_own_refills_and_expenses(app, manager):
 
 # 8. Block field tampering ------------------------------------------------------------------
 def test_extra_fields_cannot_change_roles_or_status(app, manager):
-    r = manager.post("/api/users", json={"full_name": "Sly", "username": "sly01", "password": "Temp@1234",
-                                         "role": "DIRECTOR", "is_active": True})
+    r = manager.post("/api/users", json={"full_name": "Sly", "role": "DIRECTOR", "is_active": True})
     assert r.status_code == 403
-    manager.post("/api/users", json={"full_name": "Sly", "username": "sly01", "password": "Temp@1234",
-                                     "must_change_password": False, "password_hash": "x", "station_id": 1})
-    sly = login(app, "sly01", "Temp@1234")
+    r = manager.post("/api/users", json={"full_name": "Sly", "must_change_password": False, "password_hash": "x",
+                                         "station_id": 1})
+    sly = login(app, r.json["sign_in"]["username"], r.json["sign_in"]["password"])   # the made password works
     me = sly.first_login_user
     assert me["role"] == "STAFF" and me["must_change_password"] is True
     day = sly.get("/api/time").json["now"][:10]
@@ -179,13 +178,11 @@ def test_every_api_route_is_rate_limited(app, manager):
 
 
 def test_text_is_cleaned_and_formats_checked(app, manager):
-    r = manager.post("/api/users", json={"full_name": "Asha\u202e\u0000 Juma ", "username": "asha01",
-                                         "password": "Temp@1234"})
+    r = manager.post("/api/users", json={"full_name": "Asha\u202e\u0000 Juma "})
     assert r.status_code == 201 and r.json["user"]["full_name"] == "Asha Juma"
-    assert manager.post("/api/users", json={"full_name": "B", "username": "bb01", "password": "Temp@1234",
-                                            "email": "not-an-email"}).status_code == 400
-    assert manager.post("/api/users", json={"full_name": "B", "username": "bb01", "password": "Temp@1234",
-                                            "phone": "<script>"}).status_code == 400
+    assert r.json["user"]["username"] == "asha.juma@kigalaenergy.com"
+    assert manager.post("/api/users", json={"full_name": "B", "email": "not-an-email"}).status_code == 400
+    assert manager.post("/api/users", json={"full_name": "B", "phone": "<script>"}).status_code == 400
     fuel = manager.get("/api/fuel-types").json["fuel_types"][0]
     assert manager.put(f"/api/fuel-types/{fuel['id']}", json={"name": fuel["name"],
                                                              "color": "red;background:url(x)"}).status_code == 400
@@ -203,7 +200,7 @@ def test_invalid_values_get_a_clear_400_not_a_crash(app, manager):
     assert manager.post("/api/prices", json={"fuel_type_id": "abc", "price_per_litre": 10}).status_code == 400
     assert manager.post("/api/prices", json={"fuel_type_id": 1, "price_per_litre": -5}).status_code == 400
     assert manager.get("/api/audit?limit=lots").status_code == 400
-    assert manager.post("/api/users", json={"full_name": "x", "username": "<script>", "password": "Temp@1234"}).status_code == 400
+    assert manager.post("/api/users", json={"full_name": "x", "username": "<script>"}).status_code == 409  # typed: refused
 
 
 # 15. Escape user content (spreadsheet formulas) --------------------------------------------------------
@@ -241,7 +238,7 @@ def test_responses_do_not_leak_secrets_or_internals(app, manager):
     users = manager.get("/api/users").json["users"]
     for u in users:
         assert not {"password_hash", "failed_login_count", "locked_until"} & set(u)
-    manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": "Temp@1234"})
+    add_staff(app, manager, "Asha", "asha01")
     asha = login(app, "asha01", "Temp@1234")
     assert all(set(t) == {"id", "name", "fuel_type_id", "fuel"} for t in asha.get("/api/tanks").json["tanks"])
     r = asha.get("/api/this-does-not-exist")
