@@ -14,7 +14,7 @@ from backend.app import create_app
 from backend.config import TestConfig
 from backend.extensions import db
 
-from .conftest import browser_client, login
+from .conftest import browser_client, login, add_staff
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -78,7 +78,7 @@ def test_director_is_told_when_a_managers_own_expenses_reach_the_amount(app, man
 
 
 def test_staff_expenses_approved_by_the_manager_are_not_self_approved(app, manager):
-    manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": "Temp@1234"})
+    add_staff(app, manager, "Asha", "asha01")
     asha = login(app, "asha01", "Temp@1234")
     expense = _expense(asha, 300000)
     assert expense["status"] == "PENDING"
@@ -139,7 +139,7 @@ def _last_use(app, username):
 
 
 def test_managers_are_logged_out_after_30_minutes_without_use(app, manager):
-    manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": "Temp@1234"})
+    add_staff(app, manager, "Asha", "asha01")
     asha = login(app, "asha01", "Temp@1234")
     _set_last_use(app, "manager", 29)
     assert manager.get("/api/alerts").status_code == 200                   # still in time: counts as use
@@ -171,7 +171,7 @@ def test_audit_log_changes_outside_the_system_are_found(app, manager):
     from backend.models import AuditLog, utcnow
     from backend.services import audit_chain
     for name in ("asha01", "baraka01", "chiku01"):
-        manager.post("/api/users", json={"full_name": name, "username": name, "password": "Temp@1234"})
+        add_staff(app, manager, name, name)
     with app.app_context():
         assert audit_chain.seal_new() == 0                                  # entries under a minute old wait
         later = utcnow() + timedelta(minutes=2)
@@ -198,7 +198,7 @@ def test_a_removed_seal_breaks_the_chain(app, manager):
     from backend.models import AuditLog, AuditSeal, utcnow
     from backend.services import audit_chain
     for name in ("asha01", "baraka01"):
-        manager.post("/api/users", json={"full_name": name, "username": name, "password": "Temp@1234"})
+        add_staff(app, manager, name, name)
     with app.app_context():
         audit_chain.seal_new(now=utcnow() + timedelta(minutes=2))
         ids = [r.id for r in AuditLog.query.order_by(AuditLog.id)]

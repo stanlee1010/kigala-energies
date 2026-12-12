@@ -87,6 +87,9 @@ class Config:
     # Encrypts the authenticator-app keys in the database (security audit S-08). A long random value,
     # kept apart from SECRET_KEY. Once set, keep it: without it 2-step logins cannot be checked.
     TWO_STEP_KEY = os.environ.get("TWO_STEP_KEY", "")
+    # Staff sign in with first.last@<this domain>, made by the system when the manager adds them. It is
+    # a sign-in name only: no mailbox is needed.
+    STAFF_EMAIL_DOMAIN = os.environ.get("STAFF_EMAIL_DOMAIN", "kigalaenergy.com").strip().lower()
 
     # Login protection (per client IP, on top of the 5-attempt account lock-out).
     LOGIN_RATE_LIMIT = int(os.environ.get("LOGIN_RATE_LIMIT", "20"))          # attempts ...

@@ -1,14 +1,45 @@
-/* STAFF MANAGEMENT — create, edit, disable, reset password, view activity */
+/* STAFF MANAGEMENT — create, edit, disable, reset password, view activity.
+   Sign-in details (first.last@domain + a temporary password) are made by the server and shown ONCE. */
 App.run(async () => {
   await App.init({ role: "MANAGER", title: "Staff Management" });
   const page = App.$("#page");
 
   page.innerHTML = `
-    <div class="page-head"><div><h1>Staff management</h1><p>Every staff member logs in with their own account.</p></div>
+    <div class="page-head"><div><h1>Staff management</h1><p>Every staff member signs in with their own account.</p></div>
       <button class="btn btn--primary" id="create-btn">+ Create staff</button></div>
+    <div id="old-sign-ins"></div>
     <div class="card" id="list"></div>`;
 
-  let users = [], shiftTypes = [], stations = [], currentStation = null;
+  let users = [], shiftTypes = [], stations = [], currentStation = null, domain = "";
+
+  /** The sign-in details the server made: shown once, to write down, print or copy for the person. */
+  function showSignIns(list, title) {
+    const site = location.origin;
+    const cards = list.map((s) => `<div class="sign-in-card">
+      <strong>${App.esc(s.full_name)}</strong>${s.station_name ? ` <span class="muted">· ${App.esc(s.station_name)}</span>` : ""}
+      <dl><dt>Website</dt><dd>${App.esc(site)}</dd><dt>Email</dt><dd>${App.esc(s.username)}</dd>
+        <dt>Temporary password</dt><dd>${App.esc(s.password)}</dd></dl></div>`).join("");
+    const text = list.map((s) => `${s.full_name}\nWebsite: ${site}\nEmail: ${s.username}\nTemporary password: ${s.password}`).join("\n\n");
+    App.modal({
+      title, wide: list.length > 1, dismissible: false,
+      body: `<div class="banner banner--warn no-print"><div class="banner__icon">🔑</div><div class="banner__body">
+          <p><strong>Shown only once.</strong> Write these down, print or copy them now and give them to the person.
+          At their first sign-in they must choose their own password.</p></div></div>${cards}`,
+      actions: [
+        { label: "📋 Copy", onClick: async () => {
+          try { await navigator.clipboard.writeText(text); App.toast("Copied.", "ok"); } catch (e) { App.toast("Copying is not allowed here: write them down or print them.", "error"); }
+          return false;
+        } },
+        { label: "🖨️ Print", onClick: () => {
+          document.body.classList.add("printing-sign-ins");
+          window.print();
+          document.body.classList.remove("printing-sign-ins");
+          return false;
+        } },
+        { label: "Done", cls: "btn--primary" },
+      ],
+    });
+  }
 
   function userForm(u = {}) {
     const isNew = !u.id;
@@ -18,11 +49,10 @@ App.run(async () => {
     const isSelf = u.id === App.user.id;
     const form = App.h(`<form novalidate><div class="form-grid">
       <div class="field"><label>Full name</label><input class="input" name="full_name" value="${App.esc(u.full_name || "")}" required></div>
-      <div class="field"><label>Username</label><input class="input" name="username" value="${App.esc(u.username || "")}" ${isNew ? "required" : "disabled"} autocapitalize="none"></div>
-      ${isNew ? `<div class="field"><label>Temporary password</label><input class="input" name="password" data-password required>
-        <span class="hint">The staff member must change it at first login.</span></div>` : ""}
+      ${isNew ? `<p class="small muted span-all">The sign-in email (like asha.juma@${App.esc(domain)}) and a temporary password are made for you and shown once.</p>`
+        : `<div class="field"><label>Sign-in email</label><input class="input" value="${App.esc(u.username || "")}" disabled></div>`}
       <div class="field"><label>Phone</label><input class="input" name="phone" type="tel" value="${App.esc(u.phone || "")}"></div>
-      <div class="field"><label>Email</label><input class="input" name="email" type="email" value="${App.esc(u.email || "")}"></div>
+      <div class="field"><label>Personal email (contact only)</label><input class="input" name="email" type="email" value="${App.esc(u.email || "")}"></div>
       ${isSelf ? "" : `<div class="field"><label>📍 Location (station)</label><select class="input" name="station_id" required>${App.options(stations, "id", "name", location)}</select>
         <span class="hint">The station where this person works.</span></div>`}
       ${isSelf ? "" : `<div class="field" data-regular><label>Regular shift</label><select class="input" name="shift_type_id">${App.options(choices, "id", "name", regularId)}</select>
@@ -52,25 +82,39 @@ App.run(async () => {
           if (!Validation.validate(form)) return false;
           const data = App.formData(form);
           if (App.$("[data-regular]", form) && App.$("[data-regular]", form).classList.contains("hidden")) delete data.shift_type_id;
-          if (u) await App.put(`/api/users/${u.id}`, data); else await App.post("/api/users", data);
-          App.toast(u ? "Staff details updated." : `Account created for ${data.username}.`, "ok");
+          if (u) {
+            await App.put(`/api/users/${u.id}`, data);
+            App.toast("Staff details updated.", "ok");
+          } else {
+            const made = await App.post("/api/users", data);
+            showSignIns([{ ...made.sign_in, full_name: made.user.full_name }], "Account created");
+          }
           load();
         },
       }],
     });
   }
 
-  function resetPassword(u) {
-    const form = App.h(`<form novalidate><p>Set a new temporary password for <strong>${App.esc(u.full_name)}</strong>. They must change it at next login.</p>
-      <div class="field"><label>New temporary password</label><input class="input" name="password" data-password required></div></form>`);
-    App.modal({ title: "Reset password", body: form, actions: [{ label: "Cancel" }, {
-      label: "Reset password", cls: "btn--primary",
-      onClick: async () => {
-        if (!Validation.validate(form)) return false;
-        await App.post(`/api/users/${u.id}/reset-password`, App.formData(form));
-        App.toast("Password reset.", "ok");
-      },
-    }] });
+  async function resetPassword(u) {
+    const ok = await App.ask({ title: "Reset password",
+      message: `${App.esc(u.full_name)} gets a new temporary password${u.old_sign_in ? ` and the sign-in email first.last@${App.esc(domain)}` : ""}.
+        Their current password stops working at once, and they must choose their own at the next sign-in.`,
+      confirmLabel: "Reset password" });
+    if (!ok) return;
+    const res = await App.post(`/api/users/${u.id}/reset-password`);
+    showSignIns([{ ...res.sign_in, full_name: u.full_name }], "New sign-in details");
+    load();
+  }
+
+  async function switchEveryone(count) {
+    const ok = await App.ask({ title: "Give everyone new sign-in details",
+      message: `${count} staff member${count === 1 ? "" : "s"} will sign in with first.last@${App.esc(domain)} and a new temporary password.
+        Their current usernames and passwords stop working at once, so hand the new details to each person.`,
+      confirmLabel: "Make new sign-in details", danger: true });
+    if (!ok) return;
+    const res = await App.post("/api/users/new-sign-ins");
+    if (res.sign_ins.length) showSignIns(res.sign_ins, "New sign-in details");
+    load();
   }
 
   async function activity(u) {
@@ -92,12 +136,17 @@ App.run(async () => {
 
   async function load() {
     const [list, types] = await Promise.all([App.get("/api/users"), App.get("/api/shift-types")]);
-    ({ users, stations, current_station_id: currentStation } = list);
+    ({ users, stations, current_station_id: currentStation, sign_in_domain: domain } = list);
     shiftTypes = types.shift_types;
+    const old = users.filter((u) => u.old_sign_in && u.is_active).length;
+    App.$("#old-sign-ins").innerHTML = old ? `<div class="banner banner--warn"><div class="banner__icon">✉️</div>
+      <div class="banner__body"><p><strong>${old} staff member${old === 1 ? " still signs" : "s still sign"} in with an old username.</strong>
+        Staff now sign in with an email like asha.juma@${App.esc(domain)}.</p>
+        <button class="btn btn--primary btn--sm" type="button" data-act="switch-all" data-count="${old}">Give them new sign-in details</button></div></div>` : "";
     App.$("#list").innerHTML = App.table({
       columns: [
         { key: "full_name", label: "Staff", render: (u) => `<strong>${App.esc(u.full_name)}</strong>${u.role === "MANAGER" ? " " + App.badge("MANAGER", "Manager") : ""}` },
-        { key: "username", label: "Username" },
+        { key: "username", label: "Sign-in email", render: (u) => App.esc(u.username) + (u.old_sign_in ? ' <span class="badge badge--WARNING">old</span>' : "") },
         { key: "station_name", label: "Location", render: (u) => `📍 ${App.esc(u.station_name || "—")}` },
         { key: "phone", label: "Phone", render: (u) => App.esc(u.phone || "—") },
         { key: "is_active", label: "Status", render: (u) => u.is_active ? App.badge("ACTIVE", "Active") : App.badge("DISABLED", "Disabled") },
@@ -120,8 +169,9 @@ App.run(async () => {
   App.on(page, "click", "[data-act]", (e, btn) => App.run(async () => {
     const u = users.find((x) => String(x.id) === btn.dataset.id);
     const act = btn.dataset.act;
-    if (act === "edit") openForm(u);
-    else if (act === "reset") resetPassword(u);
+    if (act === "switch-all") await switchEveryone(Number(btn.dataset.count));
+    else if (act === "edit") openForm(u);
+    else if (act === "reset") await resetPassword(u);
     else if (act === "activity") await activity(u);
     else if (act === "disable") {
       const reason = await App.ask({ title: "Disable account", message: `${App.esc(u.full_name)} will no longer be able to log in. Their records are kept.`, confirmLabel: "Disable", danger: true, input: { label: "Reason", required: false } });

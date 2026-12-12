@@ -58,6 +58,22 @@ def manager(app):
     return login(app, "manager", "ChangeMe123!")
 
 
+def add_staff(app, manager, full_name="Asha", username=None, password="Temp@1234", **fields):
+    """Add a staff member as the Staff page does: the server makes the sign-in name and a temporary
+    password and returns them once (reply.json["sign_in"]). Most tests are not about that and sign
+    in with a short name and a known password, so when `username` is given the account gets that
+    name and `password` straight away. Returns the server's reply."""
+    r = manager.post("/api/users", json={"full_name": full_name, **fields})
+    if r.status_code == 201 and username:
+        from backend.models import User
+        with app.app_context():
+            user = db.session.get(User, r.json["user"]["id"])
+            user.username = username
+            user.set_password(password)
+            db.session.commit()
+    return r
+
+
 def business_clock_at(monkeypatch, hour, minute=0):
     """Set the business clock (services/clock.py) to today at hour:minute station time, so a test does
     not depend on when it runs. A night shift belongs to the day it started, so between midnight and

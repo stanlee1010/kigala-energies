@@ -1,9 +1,9 @@
 """Expense category in the person's own words (suggested from existing categories); staff edit pending expenses."""
-from .conftest import login
+from .conftest import login, add_staff
 
 
 def test_category_in_own_words_and_staff_edit(app, manager):
-    manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": "Temp@1234"})
+    add_staff(app, manager, "Asha", "asha01")
     asha = login(app, "asha01", "Temp@1234")
     names = lambda: [c["name"] for c in asha.get("/api/expense-categories").json["categories"]]  # noqa: E731
     before = names()

@@ -1,5 +1,5 @@
 """Manager sets the number of Diesel / Petrol pumps."""
-from .conftest import login
+from .conftest import login, add_staff
 
 
 def active_names(manager, code):
@@ -54,6 +54,6 @@ def test_open_shift_follows_pump_changes(app, manager):
 
 
 def test_staff_cannot_change_pump_count(app, manager):
-    manager.post("/api/users", json={"full_name": "Peter", "username": "peter02", "password": "Temp@1234"})
+    add_staff(app, manager, "Peter", "peter02")
     peter = login(app, "peter02", "Temp@1234")
     assert peter.put("/api/pumps/count/1", json={"count": 5}).status_code == 403

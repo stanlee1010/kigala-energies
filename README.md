@@ -14,6 +14,9 @@ petrol station only, with no hotel, shop or restaurant modules.
    first login; the director's starting password is in the same place.
 4. Follow the **Getting started** checklist on the dashboard:
    set the fuel prices, record the opening tank stock and its cost, create staff accounts, and assign staff to shifts.
+   Each new staff member gets a sign-in email made from their name (for example `asha.juma@kigalaenergy.com`,
+   domain set by `STAFF_EMAIL_DOMAIN`) and a temporary password, shown once on the Staff page to print or copy.
+   It is a sign-in name only: no mailbox is needed. They choose their own password at first sign-in.
 
 The station server answers this computer only: it is plain HTTP, so passwords could be read by
 anyone on the Wi-Fi. Staff phones use the HTTPS internet site. If phones must use this computer over

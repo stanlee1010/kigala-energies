@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 
 from backend.services.clock import today_local
 from backend.services.shifts import locate
+from .conftest import add_staff
 
 
 def shift_on(manager, day, shift_type, status=None):
@@ -21,8 +22,7 @@ def test_roster_and_three_shift_pattern(app, manager):
     assert [t["code"] for t in types.values() if t["is_active"]] == ["MORNING", "NIGHT"]
 
     # Choose John's regular shift once when creating him.
-    r = manager.post("/api/users", json={"full_name": "John", "username": "john01", "password": "Temp@1234",
-                                         "shift_type_id": types["NIGHT"]["id"]})
+    r = add_staff(app, manager, "John", "john01", shift_type_id=types["NIGHT"]["id"])
     john = r.json["user"]["id"]
     manager.post("/api/shifts/generate", json={"start_date": str(day), "end_date": str(day)})
     night = manager.get(f"/api/shifts/{shift_on(manager, day, 'NIGHT')['id']}").json["shift"]
@@ -83,7 +83,7 @@ def test_shift_type_validation(app, manager):
 
 
 def test_staff_cannot_change_shift_types(app, manager):
-    manager.post("/api/users", json={"full_name": "Peter", "username": "peter02", "password": "Temp@1234"})
+    add_staff(app, manager, "Peter", "peter02")
     from .conftest import login
     peter = login(app, "peter02", "Temp@1234")
     assert peter.post("/api/shift-types", json={"name": "Afternoon", "start_time": "14:00"}).status_code == 403

@@ -3,23 +3,48 @@
 A manager creates and manages STAFF at the stations they run and chooses each
 worker's location. Managers themselves are added or removed by the director
 (see routes/director.py).
-"""
-import re
 
+Staff sign-in details are made here, never typed by the manager (services/accounts.py):
+first.last@<STAFF_EMAIL_DOMAIN> and a temporary password, returned ONCE so the manager can
+hand them over. The password is stored only as a hash; the person changes it at first login.
+"""
 from flask import Blueprint, jsonify
 
 from ..auth import current_user, manager_required
 from ..auth.routes import forget_failures
 from ..extensions import db
 from ..models import AuditLog, Shift, ShiftDefinition, ShiftStaff, Station, User
-from ..services import audit, roster
+from ..services import accounts, audit, roster
 from ..services.clock import today_local
 from ..services.stations import accessible_station_ids
 from .common import ApiError, body, get_or_404, limit_arg, optional_email, optional_phone, optional_text, require_text, validate_password
 
 bp = Blueprint("users", __name__, url_prefix="/api/users")
 
-USERNAME_RE = re.compile(r"^[a-z0-9._-]{3,60}$")
+OLD_PAGE = "The Staff page was updated: sign-in details are now made for you. Please reload the page."
+
+
+def _refuse_typed_details(data):
+    """A Staff page saved before this change still sends a typed username/password: refuse it, so a
+    manager never ends up with an account whose password nobody was shown."""
+    if "username" in data or "password" in data:
+        raise ApiError(OLD_PAGE, 409)
+
+
+def give_sign_in(user):
+    """A new temporary password and, for an older typed username, the first.last@domain name.
+    Ends the person's sessions (they change with the password). Returns the details to show once."""
+    old = user.username
+    if not accounts.is_sign_in_name(old):
+        user.username = accounts.sign_in_name(user.full_name)
+    password = accounts.temporary_password()
+    user.set_password(validate_password(password, username=user.username))
+    user.must_change_password = True
+    user.failed_login_count = 0
+    user.locked_until = None
+    forget_failures(old)
+    forget_failures(user.username)
+    return {"username": user.username, "password": password}
 
 
 def _user_row(user, today, types, stations):
@@ -32,6 +57,7 @@ def _user_row(user, today, types, stations):
     data["assigned_shift_type"] = upcoming.shift_type if upcoming else None
     data["regular_shift"] = types.get(user.default_shift_definition_id)
     data["station_name"] = stations.get(user.station_id)
+    data["old_sign_in"] = user.role == "STAFF" and not accounts.is_sign_in_name(user.username)
     return data
 
 
@@ -85,7 +111,7 @@ def list_users():
     types = {d.id: d.name for d in ShiftDefinition.query.filter(ShiftDefinition.station_id.in_(ids))}
     return jsonify({"users": [_user_row(u, today, types, stations) for u in users],
                     "stations": [{"id": sid, "name": name} for sid, name in stations.items()],
-                    "current_station_id": me.station_id})
+                    "current_station_id": me.station_id, "sign_in_domain": accounts.domain()})
 
 
 @bp.post("")
@@ -93,28 +119,50 @@ def list_users():
 def create_user():
     me = current_user()
     data = body()
-    username = require_text(data, "username").lower()
-    if not USERNAME_RE.match(username):
-        raise ApiError("Username may contain only letters, numbers, dot, dash and underscore (min 3)")
-    if User.query.filter(db.func.lower(User.username) == username).first():
-        raise ApiError("That username is already taken")
+    _refuse_typed_details(data)
     if str(data.get("role") or "STAFF").upper() != "STAFF":
         raise ApiError("Managers are added by the director", 403)
     station = _station_for(me, data.get("station_id"))
+    full_name = require_text(data, "full_name", "Full name")
     user = User(
-        station_id=station.id, username=username, full_name=require_text(data, "full_name", "Full name"),
+        station_id=station.id, username=accounts.sign_in_name(full_name), full_name=full_name,
         phone=optional_phone(data), email=optional_email(data), role="STAFF",
         is_active=(data.get("status", "ACTIVE") != "DISABLED"), must_change_password=True, created_by=me.id,
+        password_hash="-",
     )
-    user.set_password(validate_password(data.get("password"), username=username))
+    sign_in = give_sign_in(user)
     db.session.add(user)
     db.session.flush()
     if _set_regular_shift(user, data):
         roster.sync_user(user)
     audit.log(station.id, me.id, "MANAGER CREATED STAFF", "users", user.id,
               new=dict(audit.snapshot(user), station=station.name))
+    reply = {"user": user.to_dict(), "sign_in": sign_in}       # built before the commit (invariant 11)
     db.session.commit()
-    return jsonify({"user": user.to_dict()}), 201
+    return jsonify(reply), 201
+
+
+@bp.post("/new-sign-ins")
+@manager_required
+def new_sign_ins():
+    """Every active staff member at this manager's stations who still signs in with an older typed
+    username gets first.last@domain and a new temporary password (shown once, to hand over)."""
+    me = current_user()
+    ids = accessible_station_ids(me)
+    stations = {s.id: s.name for s in Station.query.filter(Station.id.in_(ids))}
+    people = (User.query.filter(User.station_id.in_(ids), User.role == "STAFF", User.is_active.is_(True))
+              .order_by(User.station_id, User.full_name).all())
+    given = []
+    for user in people:
+        if accounts.is_sign_in_name(user.username):
+            continue
+        old = user.username
+        details = give_sign_in(user)
+        audit.log(user.station_id, me.id, "MANAGER GAVE NEW SIGN-IN", "users", user.id,
+                  {"username": old}, {"username": user.username})
+        given.append(dict(details, id=user.id, full_name=user.full_name, station_name=stations.get(user.station_id)))
+    db.session.commit()
+    return jsonify({"sign_ins": given})
 
 
 @bp.put("/<int:user_id>")
@@ -186,14 +234,14 @@ def reset_password(user_id):
     if user.id == me.id:
         # Your own password changes on Change password, which asks for the current one first.
         raise ApiError("Use Change password for your own account (it asks for your current password)", 403)
-    user.set_password(validate_password(body().get("password"), username=user.username))
-    user.must_change_password = True
-    user.failed_login_count = 0
-    user.locked_until = None
-    forget_failures(user.username)
-    audit.log(user.station_id, me.id, "MANAGER RESET PASSWORD", "users", user.id)
+    _refuse_typed_details(body())
+    old = user.username
+    sign_in = give_sign_in(user)
+    audit.log(user.station_id, me.id, "MANAGER RESET PASSWORD", "users", user.id,
+              {"username": old} if old != user.username else None,
+              {"username": user.username} if old != user.username else None)
     db.session.commit()
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "sign_in": sign_in})
 
 
 @bp.get("/<int:user_id>/activity")

@@ -545,6 +545,7 @@
     MANAGER: [
       ["/dashboard.html", "📊", "Dashboard"],
       ["/manager/alerts.html", "⚠️", "Warnings", "alerts"],
+      ["/messages.html", "💬", "Messages", "messages"],
       ["/manager/shifts.html", "🕒", "Shifts"],
       ["/manager/staff.html", "👥", "Staff"],
       ["/manager/pumps.html", "⛽", "Pumps"],
@@ -564,6 +565,7 @@
       ["/director/managers.html", "🧑‍💼", "Managers"],
       ["/director/stations.html", "📍", "Stations"],
       ["/director/oversight.html", "🔎", "Oversight", "checks"],
+      ["/messages.html", "💬", "Messages", "messages"],
     ],
     STAFF: [
       ["/staff/index.html", "🕒", "My Shift"],
@@ -571,6 +573,7 @@
       ["/staff/records.html?tab=expenses", "💸", "Expenses"],
       ["/staff/records.html", "🧾", "My Records"],
       ["/staff/salary.html", "💵", "My Salary"],
+      ["/messages.html", "💬", "Messages", "messages"],
     ],
   };
 
@@ -786,22 +789,29 @@
     d.textContent = `${day}${d.dataset.shift ? " · " + d.dataset.shift : ""}`;
   }
 
-  /* ----------------------------------------------------- warnings counter */
+  /* ------------------------------------------------------- menu counters */
 
-  App.refreshAlertCount = async function () {
-    if (!App.user || App.user.role !== "MANAGER") return;
+  function setCounter(name, n, urgent) {
+    const el = App.$(`[data-counter="${name}"]`);
+    if (el) {
+      el.textContent = n || "";
+      el.classList.toggle("hidden", !n);
+      el.classList.toggle("nav__count--calm", !urgent);
+    }
+    try { sessionStorage.setItem(`kigala.${name}`, JSON.stringify({ n, urgent })); } catch (e) { /* ignore */ }
+  }
+
+  /** Unread messages (everyone) and a manager's NEW warnings (red while a new one is urgent; "Mark all
+      read" on the Warnings page clears it), in one small request the server does not count as use. */
+  App.refreshCounts = async function () {
+    if (!App.user) return;
     try {
-      const res = await App.get("/api/alerts?resolved=0");
-      const urgent = res.alerts.some((a) => a.severity === "CRITICAL");
-      const el = App.$('[data-counter="alerts"]');
-      if (el) {
-        el.textContent = res.alerts.length;
-        el.classList.toggle("hidden", !res.alerts.length);
-        el.classList.toggle("nav__count--calm", !urgent);     // red only while an urgent warning is open
-      }
-      try { sessionStorage.setItem("kigala.alerts", JSON.stringify({ n: res.alerts.length, urgent })); } catch (e) { /* ignore */ }
+      const res = await App.get("/api/counts");
+      setCounter("messages", res.messages, true);
+      if (res.warnings) setCounter("alerts", res.warnings.new, res.warnings.urgent);
     } catch (e) { /* ignore */ }
   };
+  App.refreshAlertCount = App.refreshCounts;
 
   /** The director's menu counter: things a manager did that the director should check (Oversight). */
   App.refreshCheckCount = async function () {
@@ -835,6 +845,8 @@
   }
   const afterShown = () => {
     if (!(pageShown && pageOpened && App.user)) return;
+    // A temporary password or 2-step login still to turn on: the server refuses everything else.
+    if (App.user.must_change_password || App.user.two_step_required) return;
     setTimeout(stationChecks, 300);
     setInterval(stationChecks, 5 * 60 * 1000);
   };
@@ -987,9 +999,11 @@
       setInterval(() => { if (readBox().length) App.flushOutbox(); }, 30000);
       if (App.user.role === "MANAGER" || App.user.role === "DIRECTOR") watchUse();
       if (App.user.role === "DIRECTOR" && !onPasswordPage) App.refreshCheckCount();
-      if (App.user.role === "MANAGER") {
-        App.refreshAlertCount();
-        if (!onPasswordPage) managerPrompts();
+      if (App.user.role === "MANAGER" && !onPasswordPage) managerPrompts();
+      if (!onPasswordPage) {
+        App.refreshCounts();
+        // New messages show while a page stays open (only while it is on screen).
+        setInterval(() => { if (document.visibilityState === "visible") App.refreshCounts(); }, 2 * 60 * 1000);
       }
     };
     if (document.prerendering) document.addEventListener("prerenderingchange", whenOpened, { once: true });

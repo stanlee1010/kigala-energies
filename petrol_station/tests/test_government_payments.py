@@ -6,7 +6,7 @@ from backend.extensions import db
 from backend.services import government, monitor
 from backend.services.clock import today_local
 
-from .conftest import login
+from .conftest import login, add_staff
 
 
 def _today(app):
@@ -158,7 +158,7 @@ def test_bad_details_are_refused(app, manager):
 
 def test_staff_cannot_see_or_change_government_payments(app, manager):
     p = _add(manager, _today(app) + timedelta(days=30))
-    manager.post("/api/users", json={"full_name": "Asha", "username": "asha01", "password": "Temp@1234"})
+    add_staff(app, manager, "Asha", "asha01")
     asha = login(app, "asha01", "Temp@1234")
     assert asha.get("/api/government-payments").status_code == 403
     assert asha.post("/api/government-payments", json={"name": "x", "due_date": "2030-01-01"}).status_code == 403
