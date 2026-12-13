@@ -91,3 +91,45 @@ def test_only_the_parts_that_are_use_count_as_use(app, manager):
 def test_the_session_stays_valid_after_a_batch(app, manager):
     batch(manager, "/api/auth/me", "/api/settings", "/api/time")
     assert manager.get("/api/auth/me").status_code == 200
+
+
+# Online (Postgres) the parts are answered at the same time: here forced on a database file -----------
+def _app_answering_at_once(tmp_path):
+    from backend.app import create_app
+    from backend.config import TestConfig
+
+    class AtOnce(TestConfig):
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{(tmp_path / 'station.db').as_posix()}"
+        BATCH_AT_ONCE = True
+    return create_app(AtOnce)
+
+
+def test_parts_answered_at_once_are_the_same_and_in_order(tmp_path):
+    app = _app_answering_at_once(tmp_path)
+    manager = login(app, "manager", "ChangeMe123!")
+    add_staff(app, manager, "Asha", "asha01")
+    addresses = ["/api/auth/me", "/api/settings", "/api/counts", "/api/users", "/api/alerts?resolved=0",
+                 "/api/time", "/api/nothing-here"]
+    alone = [manager.get(a) for a in addresses]
+    together = batch(manager, *addresses)
+    for address, r, (status, body) in zip(addresses, alone, together):
+        assert status == r.status_code, address
+        if address != "/api/time":                                       # the clock moved on meanwhile
+            assert body == r.json, address
+    asha = login(app, "asha01", "Temp@1234")
+    assert [s for s, _ in batch(asha, "/api/auth/me", "/api/users", "/api/salaries")] == [200, 403, 403]
+
+
+def test_parts_are_answered_at_the_same_time(tmp_path):
+    import time
+    app = _app_answering_at_once(tmp_path)
+    manager = login(app, "manager", "ChangeMe123!")
+    me = app.view_functions["auth.me"]
+
+    def slow_me(*args, **kwargs):          # as if the database were a trip over the network away
+        time.sleep(0.4)
+        return me(*args, **kwargs)
+    app.view_functions["auth.me"] = slow_me
+    started = time.perf_counter()
+    assert [s for s, _ in batch(manager, *["/api/auth/me"] * 4)] == [200] * 4
+    assert time.perf_counter() - started < 1.2                           # one after another: 1.6 s

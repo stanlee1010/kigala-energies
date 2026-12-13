@@ -53,6 +53,8 @@ Deploy it from `petrol_station/` with `VERCEL_PROJECT_ID` set to that project.
   measured 13 Dec 2026: 5 at once took 0.65–3 s, one alone 0.2 s), so one request is much faster there.
   Each part runs through the full request pipeline, so login, permissions, rate
   limits (each part counts), idle log-out and errors are exactly as when asked alone; nothing is cached.
+  Online (Postgres) up to 5 parts are answered at the same time, each in its own thread with its own
+  app context and database connection (`AT_ONCE`); on SQLite one after another (`BATCH_AT_ONCE` overrides).
   So a page asks for its opening data together (`Promise.all`, or start a request before an `await`);
   only data that needs an earlier answer takes a second request. `sw.js::together` keeps each part
   under its own address with the same `NOT_KEPT` list, so private figures never stay on the device.
