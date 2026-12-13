@@ -34,7 +34,8 @@
     const step = App.h(`<form id="code-form" class="stack" novalidate>
       <div class="field"><label for="code">6-digit code from your authenticator app</label>
         <input class="input input--big" id="code" name="code" inputmode="numeric" autocomplete="one-time-code"
-          pattern="[0-9 ]*" maxlength="7" required></div>
+          pattern="[0-9 ]*" maxlength="7" required>
+        <span class="hint">This phone or computer will not ask for a code again, unless 30 days pass without signing in on it.</span></div>
       <button class="btn btn--primary btn--lg btn--block" type="submit">Continue</button>
       <button class="btn btn--ghost btn--block" type="button" data-back>Back</button></form>`);
     form.after(step);

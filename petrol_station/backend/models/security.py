@@ -84,3 +84,22 @@ class TwoStepLogin(db.Model):
     secret = db.Column(db.String(255), nullable=False)          # encrypted with TWO_STEP_KEY when set
     enabled_at = db.Column(db.DateTime)                          # UTC
     last_step = db.Column(db.BigInteger)
+
+
+class RememberedDevice(db.Model):
+    """A phone or computer where a manager or the director typed a 2-step code. The code is not asked
+    there again until REMEMBER_DAYS (auth/routes.py) pass without a sign-in there; the password is
+    always asked.
+
+    device_hash: SHA-256 of the random key kept in that browser's cookie (never the key itself).
+    stamp: the person's session stamp then, so changing the password forgets every device. A device
+    remembered before 2-step login was last turned on (enabled_at) does not count either.
+    """
+
+    __tablename__ = "remembered_devices"
+
+    device_hash = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    stamp = db.Column(db.String(16), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False)          # UTC, when the code was typed there
+    last_used_at = db.Column(db.DateTime, nullable=False)        # UTC, the last sign-in there

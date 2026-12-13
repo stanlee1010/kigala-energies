@@ -1,13 +1,15 @@
+import hashlib
+import secrets
 from datetime import timedelta
 
-from flask import Blueprint, current_app, jsonify
+from flask import Blueprint, current_app, jsonify, request
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..extensions import db
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from ..models import LoginFailure, Station, TwoStepLogin, User, utcnow
+from ..models import LoginFailure, RememberedDevice, Station, TwoStepLogin, User, utcnow
 from ..services import twostep
 from ..routes.common import ApiError, body, require_text, validate_password
 from ..services import audit, guard, ratelimit
@@ -154,15 +156,70 @@ def _tickets():
     return URLSafeTimedSerializer(current_app.secret_key, salt="two-step-login")
 
 
-def _finish_login(user, username, now, how="USER LOGGED IN"):
+# Remembered devices: on a phone or computer where the code was typed, it is asked again only after
+# REMEMBER_DAYS without a sign-in there (each sign-in there starts the 30 days again). A new phone or
+# computer always asks. The browser keeps a random key in an HttpOnly cookie sent only to the login
+# addresses; the server keeps only its SHA-256 digest (models/security.py::RememberedDevice).
+REMEMBER_DAYS = 30
+DEVICE_COOKIE = "kigala_device"
+DEVICE_COOKIE_PATH = "/api/auth/login"          # also covers /api/auth/login/code
+SKIPPED_CODE = f"2-step code not asked: the code was typed on this device and it was used in the last {REMEMBER_DAYS} days"
+
+
+def _device_key():
+    key = request.cookies.get(DEVICE_COOKIE, "")
+    return key if 32 <= len(key) <= 100 else None
+
+
+def _device_hash(key):
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def _remembered(user, now):
+    """This person's row for this browser, when the code need not be asked here (else None)."""
+    key = _device_key()
+    two_step = db.session.get(TwoStepLogin, user.id)
+    if not key or two_step is None or two_step.enabled_at is None:
+        return None
+    row = db.session.get(RememberedDevice, (_device_hash(key), user.id))
+    if (row is None or row.stamp != user.session_stamp or row.created_at < two_step.enabled_at
+            or row.last_used_at < now - timedelta(days=REMEMBER_DAYS)):
+        return None
+    return row
+
+
+def _remember(user, now):
+    """The code was just typed in this browser: remember it for this person; returns the cookie's key."""
+    key = _device_key() or secrets.token_urlsafe(32)
+    RememberedDevice.query.filter(RememberedDevice.user_id == user.id,
+                                  RememberedDevice.last_used_at < now - timedelta(days=REMEMBER_DAYS)).delete()
+    row = db.session.get(RememberedDevice, (_device_hash(key), user.id))
+    if row is None:
+        row = RememberedDevice(device_hash=_device_hash(key), user_id=user.id)
+        db.session.add(row)
+    row.stamp, row.created_at, row.last_used_at = user.session_stamp, now, now
+    return key
+
+
+def forget_devices(user_id):
+    """2-step login was turned off or reset: no device is remembered for this person any more."""
+    RememberedDevice.query.filter_by(user_id=user_id).delete()
+
+
+def _finish_login(user, username, now, how="USER LOGGED IN", reason=None, device_key=None):
     forget_failures(username)
     user.failed_login_count = 0
     user.locked_until = None
     user.last_login_at = now
-    audit.log(user.station_id, user.id, how, "users", user.id)
+    audit.log(user.station_id, user.id, how, "users", user.id, reason=reason)
     db.session.commit()
     login_user(user)
-    return jsonify({"user": user_payload(user)})
+    response = jsonify({"user": user_payload(user)})
+    if device_key:
+        # Every sign-in here starts the 30 days again.
+        response.set_cookie(DEVICE_COOKIE, device_key, max_age=REMEMBER_DAYS * 24 * 3600, path=DEVICE_COOKIE_PATH,
+                            secure=current_app.config["SESSION_COOKIE_SECURE"], httponly=True, samesite="Strict")
+    return response
 
 
 @bp.post("/station")
@@ -227,6 +284,11 @@ def login():
         raise ApiError("Your station has been removed by the director. Please contact the manager.", 403)
 
     if two_step_on(user):
+        remembered = _remembered(user, now)
+        if remembered is not None:
+            # The code was typed on this device, which was used to sign in within REMEMBER_DAYS.
+            remembered.last_used_at = now
+            return _finish_login(user, username, now, reason=SKIPPED_CODE, device_key=_device_key())
         # Right password: now the code from the authenticator app (the ticket proves step one, for 5 minutes).
         ticket = _tickets().dumps({"u": user.id, "s": user.session_stamp})
         return jsonify({"two_step_required": True, "ticket": ticket})
@@ -264,7 +326,7 @@ def login_code():
             raise ApiError(f"Wrong code. Wait {_wait_text(wait)} before trying again.", 401, retry_after=wait)
         raise ApiError("Wrong code. Type the 6-digit code shown in your authenticator app now.", 401)
     row.last_step = step
-    return _finish_login(user, username, now)
+    return _finish_login(user, username, now, device_key=_remember(user, now))
 
 
 def _two_step_user():
@@ -325,6 +387,7 @@ def two_step_off():
     if row is None or not row.enabled_at or twostep.verify(_key(row), data.get("code"), row.last_step) is None:
         raise ApiError("That code is not right", 400)
     db.session.delete(row)
+    forget_devices(user.id)
     audit.log(user.station_id, user.id, "2-STEP LOGIN TURNED OFF", "users", user.id)
     db.session.commit()
     return jsonify({"enabled": False})

@@ -377,6 +377,7 @@ def register_cli(app):
     @click.argument("username")
     def reset_two_step(username):
         """Switch off 2-step login for one account (e.g. the director lost the phone with the app)."""
+        from .auth.routes import forget_devices
         from .models import TwoStepLogin, User
         user = User.query.filter(db.func.lower(User.username) == username.lower()).first()
         row = db.session.get(TwoStepLogin, user.id) if user else None
@@ -384,6 +385,7 @@ def register_cli(app):
             print("That account has no 2-step login.")
             return
         db.session.delete(row)
+        forget_devices(user.id)
         db.session.commit()
         print(f"2-step login switched off for {user.username}. They can turn it on again after logging in.")
 

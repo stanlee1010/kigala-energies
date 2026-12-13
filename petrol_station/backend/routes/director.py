@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from flask import Blueprint, jsonify, request
 
 from ..auth import current_user, director_required
-from ..auth.routes import forget_failures, two_step_on
+from ..auth.routes import forget_devices, forget_failures, two_step_on
 from ..calculations import ZERO, D, money
 from ..extensions import db
 from ..models import Pump, Station, User, UserStation, TwoStepLogin
@@ -230,6 +230,7 @@ def reset_manager_two_step(user_id):
     row = db.session.get(TwoStepLogin, user.id)
     if row is not None:
         db.session.delete(row)
+    forget_devices(user.id)
     audit.log(user.station_id, me.id, "DIRECTOR RESET MANAGER 2-STEP LOGIN", "users", user.id)
     db.session.commit()
     return jsonify({"manager": _manager_dict(user, {s.id: s.name for s in Station.query})})
