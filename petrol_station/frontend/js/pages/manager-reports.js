@@ -3,6 +3,10 @@ App.run(async () => {
   await App.init({ role: "MANAGER", title: "Reports" });
   const page = App.$("#page");
   const params = new URLSearchParams(location.search);
+  // The periods and past exports are asked for together with the report types (one request).
+  const askSide = () => Promise.all([App.get("/api/periods"), App.get("/api/reports/history")]);
+  let sideAsked = askSide();
+  sideAsked.catch(() => null);
   const { types } = await App.get("/api/reports/types");
   const NEEDS_RANGE = ["fuel_sales", "fuel_stock", "refills", "expenses", "profit_loss", "staff_shifts", "audit", "daily_money"];
 
@@ -63,7 +67,9 @@ App.run(async () => {
   }
 
   async function loadSide() {
-    const [{ periods }, { reports }] = await Promise.all([App.get("/api/periods"), App.get("/api/reports/history")]);
+    const asked = sideAsked || askSide();
+    sideAsked = null;
+    const [{ periods }, { reports }] = await asked;
     App.$("#periods").innerHTML = App.table({
       columns: [
         { key: "label", label: "Period", render: (p) => `<strong>${App.esc(p.label)}</strong><div class="small muted">${App.date(p.start_date)} – ${App.date(p.end_date)}</div>` },

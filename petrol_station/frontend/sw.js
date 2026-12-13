@@ -6,7 +6,8 @@
      site it runs (X-App-Version); when that changes, all saved copies are fetched again in the
      background and the next page opened uses them.
    - Data (GET /api/...): fetched fresh when possible; the last copy is shown offline.
-     The copy is deleted when the person logs out.
+     The copy is deleted when the person logs out. Data asked for together (GET /api/batch, see
+     app.js) is kept address by address, as if each had been asked for on its own.
    - Saves are never handled here: the page keeps them in its outbox (see app.js).
    Works on HTTPS (and on localhost); browsers do not allow it on plain http://<ip>.
    ========================================================================== */
@@ -159,15 +160,52 @@ async function networkFirst(request, ms) {
   }
 }
 
+// Files, training and the clock are never kept: an old saved time would make the clock wrong.
+// Private figures are never left on the device either: salaries, capital/profit, staff details,
+// the audit log, government payments and the director's all-station figures (audit S-06).
+const NOT_KEPT = /^\/api\/(attachments|reports|demo|time|salaries|salary-advances|staff\/my-salary|capital|users|audit|government-payments|director)/;
+
+/* Data asked for together (one request, see app.js): each part is kept and found again under its own
+   address, exactly as networkFirst does for data asked for alone, so the private figures above are
+   never kept, and a page shows the same offline copies whichever way it asked. */
+async function together(request, ms) {
+  const cache = await caches.open(API);
+  const addresses = new URL(request.url).searchParams.getAll("p");
+  const keyOf = (address) => new URL(address, self.location.origin).href;
+  const kept = (address) => !NOT_KEPT.test(pathOf(address));
+  try {
+    const response = await Promise.race([fetch(request), timeout(ms)]);
+    checkVersion(response.headers.get("X-App-Version"));
+    const payload = response.ok ? await response.clone().json().catch(() => null) : null;
+    const results = payload && Array.isArray(payload.results) ? payload.results : [];
+    // A part that says "log in again" ends every saved copy, as in networkFirst (audit S-06).
+    if (results.some((r) => r && r.status === 401)) { await caches.delete(API); return response; }
+    const savedAt = new Date().toISOString();
+    results.forEach((r, i) => {
+      if (r && r.status === 200 && addresses[i] && kept(addresses[i])) {
+        cache.put(keyOf(addresses[i]), new Response(JSON.stringify(r.body),
+          { headers: { "Content-Type": "application/json", "X-Saved-At": savedAt } }));
+      }
+    });
+    return response;
+  } catch (err) {
+    // No connection: every part from its own saved copy, the others say so (as networkFirst).
+    const results = await Promise.all(addresses.map(async (address) => {
+      const saved = kept(address) && await cache.match(keyOf(address), { ignoreVary: true });
+      if (!saved) return { status: 503, body: { error: "No internet connection.", offline: true } };
+      return { status: saved.status, body: await saved.json().catch(() => null), offline: saved.headers.get("X-Saved-At") || "" };
+    }));
+    return new Response(JSON.stringify({ results }), { headers: { "Content-Type": "application/json" } });
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname === "/healthz") return;
   if (url.pathname.startsWith("/api/")) {
-    // Files, training and the clock are never kept: an old saved time would make the clock wrong.
-    // Private figures are never left on the device either: salaries, capital/profit, staff details,
-    // the audit log, government payments and the director's all-station figures (audit S-06).
-    if (/^\/api\/(attachments|reports|demo|time|salaries|salary-advances|staff\/my-salary|capital|users|audit|government-payments|director)/.test(url.pathname)) return;
+    if (url.pathname === "/api/batch") return event.respondWith(together(request, 8000));
+    if (NOT_KEPT.test(url.pathname)) return;
     event.respondWith(networkFirst(request, 8000));
   } else {
     event.respondWith(savedFirst(request));

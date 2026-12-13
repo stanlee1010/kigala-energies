@@ -152,6 +152,30 @@ def test_the_pages_own_data_goes_before_counters_and_checks():
     assert "App.afterPageData(() => ask()" in js
 
 
+def test_data_asked_for_at_the_same_moment_goes_as_one_request():
+    """GETs asked for together go to /api/batch; the service worker keeps each part under its own
+    address with the same never-kept list (private figures never stay on the device)."""
+    js = (FRONT / "js" / "app.js").read_text(encoding="utf-8")
+    assert 'method === "GET" && !ON_ITS_OWN.test(url) ? await together(url, init)' in js
+    assert '"/api/batch?"' in js and "BUNDLE_MAX = 12" in js
+    sw = (FRONT / "sw.js").read_text(encoding="utf-8")
+    assert 'url.pathname === "/api/batch") return event.respondWith(together(request, 8000))' in sw
+    kept = sw.split("async function together(")[1].split("\nself.addEventListener")[0]
+    assert "!NOT_KEPT.test(pathOf(address))" in kept and "caches.delete(API)" in kept
+    for private in ("salaries", "capital", "users", "audit", "director", "time"):
+        assert private in sw.split("const NOT_KEPT = ")[1].split("\n")[0], private
+
+
+def test_the_start_up_info_is_fetched_before_the_first_page_opens():
+    """Opening the site or signing in: who is logged in, the settings and the clock in one request,
+    kept so the first page draws at once. The sign-in page keeps the server awake meanwhile."""
+    login_js = (FRONT / "js" / "pages" / "login.js").read_text(encoding="utf-8")
+    finish = login_js.split("async function finish(user) {")[1].split("\n  }")[0]
+    assert finish.index("App.fetchStart()") < finish.index("location.href")
+    assert "const wake = () =>" in login_js
+    assert "App.fetchStart()" in (FRONT / "js" / "pages" / "index.js").read_text(encoding="utf-8")
+
+
 def test_the_secret_scan_skips_only_made_up_values_in_tests():
     """.gitleaksignore lists findings the weekly secret scan may skip (commit:file:rule:line).
     Only test files belong there: a secret found in the app itself must fail the scan."""

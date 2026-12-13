@@ -46,6 +46,20 @@ Deploy it from `petrol_station/` with `VERCEL_PROJECT_ID` set to that project.
   check and clock wait for the page's own data (`App.afterPageData`): the server answers only a few
   requests at a time. `sw.js` looks up saved files by their exact address (never `ignoreSearch`, which
   reads every saved file).
+  One request per page: `App.api` joins the GETs asked for at the same moment into one
+  `GET /api/batch?p=…` (`backend/routes/batch.py`, at most 12 parts, login needed; files such as
+  attachments and report downloads, and the `/api/demo/*` addresses used before login, go alone). On
+  Vercel, requests sent at the same moment start extra copies of the function (2–3 s each to start;
+  measured 13 Dec 2026: 5 at once took 0.65–3 s, one alone 0.2 s), so one request is much faster there.
+  Each part runs through the full request pipeline, so login, permissions, rate
+  limits (each part counts), idle log-out and errors are exactly as when asked alone; nothing is cached.
+  So a page asks for its opening data together (`Promise.all`, or start a request before an `await`);
+  only data that needs an earlier answer takes a second request. `sw.js::together` keeps each part
+  under its own address with the same `NOT_KEPT` list, so private figures never stay on the device.
+  Start-up info (`/api/auth/me`, `/api/settings`, `/api/time`) comes in one request via `App.fetchStart`
+  when the site opens (`index.js`) and right after sign-in (`login.js`), so the first page draws at
+  once; the sign-in page wakes the server and database again when someone comes back to a page left
+  open (online `/healthz` is answered by Vercel's CDN, so it wakes neither).
 
 ## Business invariants — do not break
 
