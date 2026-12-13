@@ -77,6 +77,9 @@ def test_vercel_keeps_page_files_in_its_cdn_but_never_api_replies(app, manager):
     assert "Vercel-CDN-Cache-Control" not in client.get("/no-such-page.html").headers   # 404s are not kept
     api = manager.get("/api/auth/me")
     assert api.headers["Cache-Control"] == "no-store" and "Vercel-CDN-Cache-Control" not in api.headers
+    health = client.get("/healthz")          # always asks the server and its database, never a kept "ok"
+    assert health.json == {"status": "ok"}
+    assert health.headers["Cache-Control"] == "no-store" and "Vercel-CDN-Cache-Control" not in health.headers
 
 
 def test_pages_ask_the_browser_to_build_the_next_page_early(app):
