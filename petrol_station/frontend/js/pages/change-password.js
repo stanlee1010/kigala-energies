@@ -38,13 +38,16 @@ App.run(async () => {
     const { enabled } = await App.get("/api/auth/two-step");
     card.innerHTML = enabled
       ? `<h2>🔐 2-step login is on</h2>
-         <p>After your password you type the 6-digit code from your authenticator app.</p>
+         <p>After your password you type the 6-digit code from your authenticator app: the first time on each phone or
+           computer, then again only if 30 days pass without signing in on it. Changing your password makes every
+           phone and computer ask again.</p>
          <p class="small muted">Lost the phone? The director can switch it off for a manager; for the director, ask the person
            who runs the station computer.</p>
          <button type="button" class="btn" data-off>Turn off 2-step login</button>`
       : `<h2>🔐 2-step login</h2>
          <p>Protect this account with a code from an authenticator app (Google Authenticator, Microsoft Authenticator…)
-           on your phone. Someone who learns your password still cannot log in without your phone.</p>
+           on your phone. Someone who learns your password still cannot log in on another phone or computer without
+           your phone.</p>
          <button type="button" class="btn btn--primary" data-on>Turn on 2-step login</button>`;
   }
 

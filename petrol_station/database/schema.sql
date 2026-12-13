@@ -737,3 +737,13 @@ CREATE TABLE message_recipients (
 	FOREIGN KEY(message_id) REFERENCES messages (id) ON DELETE CASCADE, 
 	FOREIGN KEY(user_id) REFERENCES users (id)
 );
+
+CREATE TABLE remembered_devices (
+	device_hash VARCHAR(64) NOT NULL, 
+	user_id INTEGER NOT NULL, 
+	stamp VARCHAR(16) NOT NULL, 
+	created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	last_used_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	PRIMARY KEY (device_hash, user_id), 
+	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE
+);

@@ -132,9 +132,24 @@ def test_scripts_come_from_this_site_only_and_chart_js_is_unchanged():
             (FRONT / name).read_text(encoding="utf-8"), name
 
 
-def test_no_fading_between_pages():
+def test_pages_open_as_in_the_hotel_system():
+    """Opening another page: the menu and top bar stay still and the menu stays scrolled where it was;
+    the page's content shows at once instead of waiting for its data. Nothing fades (owner's choice)."""
     css = (FRONT / "css" / "style.css").read_text(encoding="utf-8")
-    assert "@view-transition" not in css and "content-in" not in css
+    assert "@view-transition" not in css and "page-in" not in css and "content-in" not in css
+    assert "visibility: hidden" not in css.split("/* Opening another page, as in the hotel system")[1].split("@keyframes page-loading")[0]
+    js = (FRONT / "js" / "app.js").read_text(encoding="utf-8")
+    assert "keepMenuScroll(App.$(\".sidebar .nav\", shell));" in js.split("function renderShell")[1]
+
+
+def test_the_pages_own_data_goes_before_counters_and_checks():
+    """The server answers a few requests at a time: the menu counters, the manager's prompts and the
+    once-a-minute login check wait until the page's own data has arrived."""
+    js = (FRONT / "js" / "app.js").read_text(encoding="utf-8")
+    opened = js.split("const whenOpened = () => {")[1].split("\n    };")[0]
+    for call in ("App.refreshCounts", "managerPrompts", "App.refreshCheckCount"):
+        assert f"App.afterPageData({call})" in opened, call
+    assert "App.afterPageData(() => ask()" in js
 
 
 def test_the_secret_scan_skips_only_made_up_values_in_tests():

@@ -89,6 +89,17 @@ warnings "not urgent". The director saw only profit totals.
 **Fix.** With `REQUIRE_TWO_STEP=true`, a manager or director without 2-step login can use only the
 Change password page until it is turned on (`auth/__init__.py::_blocked`). Staff are not affected.
 
+**Remembered devices (owner's decision, 13 Dec 2026).** The code is asked on each phone or computer
+the first time, then again only after 30 days without a sign-in there. The password is always asked.
+- A stolen password alone still cannot sign in from another device.
+- The browser keeps a random key in an HttpOnly, SameSite=Strict cookie sent only to the login
+  addresses. The server keeps only its SHA-256 digest (`remembered_devices`).
+- Every device is forgotten when:
+  - the password changes;
+  - 2-step login is turned off, reset by the director or `flask reset-two-step`;
+  - 2-step login is turned on again.
+- The audit log notes each sign-in where the code was not asked.
+
 ### S-04: backups
 
 **Fix.**
@@ -137,10 +148,9 @@ until the system is used here.
   - the director's figures.
 - **Logged out:** every saved answer is deleted when the server answers "logged out". The cache
   version was raised to v5.
-- **Page copies** (`frontend/js/app.js`, added Dec 2026 so pages open at once): the last view of a
-  page is kept only in that browser tab (sessionStorage), for 20 minutes (less than the idle logout),
-  never for the password page and never with typed passwords. Copies are deleted on log out, when the
-  server answers "logged out", on switching station and when the tab is closed.
+- **Page copies:** pages are no longer copied into the browser tab (sessionStorage) to show while they
+  load (removed 13 Dec 2026: pages now show at once, as in the hotel system). Copies an older version
+  left in a tab are deleted when the next page opens.
 - **Idle logout:** managers and the director are logged out after 30 minutes without use
   (`IDLE_MINUTES`, `auth/__init__.py::_left_idle`).
   - The clock the page asks for every 5 minutes does not count as use.

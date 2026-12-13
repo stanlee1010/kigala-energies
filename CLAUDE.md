@@ -38,11 +38,14 @@ Deploy it from `petrol_station/` with `VERCEL_PROJECT_ID` set to that project.
   `App.init({role, title})` from `js/app.js`, which renders the shell and guards the role. Page logic lives in
   `js/pages/*.js`. CSP forbids inline scripts: never add `<script>` blocks or `onclick=` attributes, and
   scripts come from this site only (Chart.js is kept in `js/vendor/` with its integrity hash).
-  Pages open without flicker: every page with the menu keeps `<link rel="expect" href="#page-drawn"
+  Pages open as in the hotel system: every page with the menu keeps `<link rel="expect" href="#page-drawn"
   blocking="render">` in its head and `<div id="page-drawn" hidden></div>` after its last script, so the
-  first frame already has the menu; its content is `<main class="content">` (the last copy of the page,
-  kept per tab by `app.js::keepCopy`, shows there at once while fresh data loads). `sw.js` looks up saved
-  files by their exact address (never `ignoreSearch`, which reads every saved file).
+  first frame already has the menu and top bar, with the menu scrolled where it was
+  (`app.js::keepMenuScroll`). `<main class="content">` shows at once, with "Loading…" where data is
+  still coming. Nothing fades (owner's choice, 13 Dec 2026). The menu counters, manager prompts, once-a-minute login
+  check and clock wait for the page's own data (`App.afterPageData`): the server answers only a few
+  requests at a time. `sw.js` looks up saved files by their exact address (never `ignoreSearch`, which
+  reads every saved file).
 
 ## Business invariants — do not break
 
@@ -81,7 +84,7 @@ Deploy it from `petrol_station/` with `VERCEL_PROJECT_ID` set to that project.
 | Staff accounts, disable, reset password, activity | `routes/users.py`, `frontend/manager/staff.html` |
 | Staff sign-in details made by the system: `first.last@STAFF_EMAIL_DOMAIN` (default kigalaenergy.com; a sign-in name, no mailbox) + random temporary password, returned once (create, reset, `POST /api/users/new-sign-ins` for staff with older typed usernames); typed usernames/passwords are refused (409, a page saved before the change); managers are still added by the director with a typed username | `services/accounts.py`, `routes/users.py::give_sign_in`, `manager-staff.js::showSignIns`; tests add staff with `conftest.add_staff` |
 | Messages: staff → colleagues and managers of their station; managers → anyone at their stations and the director; director → managers ("All managers"); private, not in the audit log; inbox opened = read | `services/messages.py` (who may write to whom), `routes/messages.py`, tables `messages`/`message_recipients`, `messages.html`, `messages.js` |
-| Menu counters: unread messages (all) and a manager's NEW warnings, one `GET /api/counts` (a `BACKGROUND_ENDPOINTS` request), every 2 minutes while a page is on screen | `routes/messages.py::counts`, `app.js::App.refreshCounts` |
+| Menu counters: unread messages (all) and a manager's NEW warnings, one `GET /api/counts` (a `BACKGROUND_ENDPOINTS` request), after the page's own data, then every 2 minutes while a page is on screen | `routes/messages.py::counts`, `app.js::App.refreshCounts` |
 | Warnings "Mark all read": per manager per station (`warnings_read.upto_id`); only stops them counting as new, never resolves them (S-01) | `routes/alerts.py::read_all_warnings`/`new_warnings`, `manager-alerts.js` |
 | Shifts, auto daily Morning/Night, assignment, approve/flag | `services/shifts.py`, `routes/shifts.py`, `manager-shifts.js` |
 | Shift types (Morning/Afternoon/Night), presets, roster | `services/shifts.py`, `services/roster.py`, `routes/roster.py`, Shifts page |
@@ -106,7 +109,7 @@ Deploy it from `petrol_station/` with `VERCEL_PROJECT_ID` set to that project.
 | Audit log | `services/audit.py`, `routes/alerts.py::audit_log` |
 | Which warnings are urgent (manager's choice) | `services/alerts.py` (`WARNING_KINDS` usual urgency, `ALWAYS_URGENT`, applied in `raise_alert`; setting `urgent_warnings`), `GET/PUT /api/alerts/urgency`, Settings card; urgent = CRITICAL: listed first, red; the menu counter (new warnings) is red while a new one is urgent |
 | API rate limit (per device `API_RATE_LIMIT` + per signed-in account `API_USER_RATE_LIMIT`), device blocking, wrong-password waits | `services/guard.py::check_api_request`, `services/ratelimit.py` (memory, or DB tables `rate_counters`/`ip_blocks` when `SHARED_RATE_LIMITS`, default on Vercel), `auth/routes.py::login` (waits per username+device in `login_failures`, also for unknown usernames; 20 in an hour locks the username everywhere) |
-| 2-step login (manager/director; required when `REQUIRE_TWO_STEP`) | `services/twostep.py` (TOTP, QR drawn by reportlab; keys stored encrypted with `TWO_STEP_KEY` via `seal`/`unseal`), `auth/routes.py` (`/login/code` with a signed ticket, `/two-step/*`), table `two_step_logins`, director "Reset 2-step", `flask reset-two-step <username>`, Change password page; `auth/__init__.py::_blocked` allows only `TWO_STEP_SETUP_ENDPOINTS` until it is on; wrong passwords on account screens count like wrong logins (`auth/routes.py::confirm_password`) |
+| 2-step login (manager/director; required when `REQUIRE_TWO_STEP`) | `services/twostep.py` (TOTP, QR drawn by reportlab; keys stored encrypted with `TWO_STEP_KEY` via `seal`/`unseal`), `auth/routes.py` (`/login/code` with a signed ticket, `/two-step/*`), table `two_step_logins`, director "Reset 2-step", remembered devices (the code is asked once per phone/computer, then again only after `REMEMBER_DAYS` = 30 days without a sign-in there; HttpOnly cookie `kigala_device` on `/api/auth/login`, table `remembered_devices` keeps only its SHA-256; forgotten when the password changes, 2-step is turned off/reset or turned on again: `auth/routes.py::_remembered`, `_remember`, `forget_devices`), `flask reset-two-step <username>`, Change password page; `auth/__init__.py::_blocked` allows only `TWO_STEP_SETUP_ENDPOINTS` until it is on; wrong passwords on account screens count like wrong logins (`auth/routes.py::confirm_password`) |
 | Sessions, logout, first-login password change | `auth/__init__.py` (server-side `user_sessions` ended at logout; temporary password allows only `FIRST_LOGIN_ENDPOINTS`), `common.validate_password` (8+ with a capital, a number and a special character; 10+ for managers/director; same rule in `validation.js`) |
 | Security audits (25 Oct 2026 F-01..F-15, Dec 2026 S-01..S-12) | `SECURITY-AUDIT.md`, `tests/test_audit_fixes.py`, `tests/test_security_fixes.py`. Keep `petrol_station/public/` (only README): without it Vercel publishes the server code. On the internet `app.py::check_production_secrets` refuses example passwords and short keys |
 | Director oversight: self-approved expenses, money/fuel warnings resolved by hand, sensitive changes, all warnings, audit log of every location | `routes/oversight.py` (`/api/director/checks`, `/alerts`, `/audit`, `/to-check`, `/alerts/<id>/checked`, `/check-amount`, `/audit-check`; add new money-moving audit actions to `SENSITIVE_ACTIONS`), `director-oversight.js`, director menu counter `App.refreshCheckCount` |

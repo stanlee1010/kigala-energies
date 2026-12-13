@@ -588,6 +588,34 @@
     return `<span class="nav__count ${last.n ? "" : "hidden"} ${last.urgent ? "" : "nav__count--calm"}" data-counter="${App.esc(name)}">${last.n || ""}</span>`;
   }
 
+  /* The menu stays scrolled where it was when another page opens (as in the hotel system, where the
+     menu is never redrawn): its position is kept for this tab and set again before the page is shown. */
+  const MENU_SCROLL = "kigala.menu-scroll";
+  function keepMenuScroll(nav) {
+    if (!nav) return;
+    const restore = () => {
+      let top = 0;
+      try { top = Number(sessionStorage.getItem(MENU_SCROLL) || 0); } catch (e) { /* ignore */ }
+      if (top > 0) nav.scrollTop = top;
+    };
+    restore();
+    const save = () => {
+      try { sessionStorage.setItem(MENU_SCROLL, String(Math.round(nav.scrollTop))); } catch (e) { /* ignore */ }
+    };
+    let queued = false;
+    nav.addEventListener("scroll", () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; save(); });
+    }, { passive: true });
+    nav.addEventListener("click", save);        // the item pressed: the next page opens with the menu here
+    window.addEventListener("pagehide", save);
+    // A page built ahead of time (speculation-rules.json) or kept by Back/Forward: the menu may have
+    // been scrolled on another page since.
+    if (document.prerendering) document.addEventListener("prerenderingchange", restore, { once: true });
+    window.addEventListener("pageshow", (e) => { if (e.persisted) restore(); });
+  }
+
   function renderShell(title) {
     const shell = App.$("#shell");
     const main = App.$(".main", shell);
@@ -622,6 +650,7 @@
           <div class="sidebar__actions"><button class="btn btn--sm btn--ghost" id="logout-btn">Log out</button></div>
         </div>
       </aside>`), main);
+    keepMenuScroll(App.$(".sidebar .nav", shell));
     shell.insertBefore(App.h('<div class="backdrop"></div>'), main);
     main.insertBefore(App.h(`
       <header class="topbar">
@@ -843,8 +872,17 @@
       .then((res) => { if (res && res.ran) { App.refreshAlertCount(); App.refreshCheckCount(); } })
       .catch(() => null);
   }
+  /* The page's own data goes first. The server answers only a few requests at a time, so the menu
+     counters, the manager's prompts, the once-a-minute login check, the clock and the station checks
+     are only asked for once the page is open and its own data has arrived (or after 6 s at most). */
+  const afterPageData = [];
+  App.afterPageData = (fn) => {
+    if (pageShown && pageOpened) fn();
+    else afterPageData.push(fn);
+  };
   const afterShown = () => {
     if (!(pageShown && pageOpened && App.user)) return;
+    afterPageData.splice(0).forEach((fn) => { try { fn(); } catch (e) { /* ignore */ } });
     // A temporary password or 2-step login still to turn on: the server refuses everything else.
     if (App.user.must_change_password || App.user.two_step_required) return;
     setTimeout(stationChecks, 300);
@@ -934,17 +972,17 @@
   App.init = async function ({ role = null, title = "" } = {}) {
     // Opening another page in the same tab: draw it at once with what the last page learned, and check
     // with the server in the background (reload if anything that matters changed, e.g. role or station).
-    // Checked at most once a minute: the server checks every request anyway.
+    // Checked at most once a minute, after the page's own data: the server checks every request anyway.
     const known = readBoot();
     // Asked together (each trip to the server takes time); settings are only used once logged in.
     const ask = () => Promise.all([App.get("/api/auth/me"), App.get("/api/settings")]);
     let me, s;
     if (known) {
       ({ me, s } = known);
-      if (!(Date.now() - known.at < 60000)) ask().then(([m, st]) => {
+      if (!(Date.now() - known.at < 60000)) App.afterPageData(() => ask().then(([m, st]) => {
         saveBoot(m, st);
         if (bootKey(m, st) !== bootKey(me, s)) location.reload();
-      }).catch(() => null);
+      }).catch(() => null));
     } else {
       const fresh = ask();
       [me, s] = await fresh;
@@ -966,7 +1004,6 @@
     App.demo = !!s.demo;
     renderShell(title);
     if (App.demo) renderTrainingBanner();
-    showLastCopy();
     const download = App.downloadButton("btn btn--sm sidebar__download");
     if (download) App.$(".sidebar__actions").append(download);
     // Offline support: saved copies of pages/data (needs HTTPS or localhost) and the outbox.
@@ -979,7 +1016,7 @@
     // Training: the clock is paused, so it is always asked for.
     const clockAge = Date.now() - (savedClock.at || 0);
     if (App.demo || savedClock.station === undefined) await syncClock();
-    else if (!(clockAge >= 0 && clockAge < 5 * 60 * 1000)) syncClock().then(tick);
+    else if (!(clockAge >= 0 && clockAge < 5 * 60 * 1000)) App.afterPageData(() => syncClock().then(tick));
     else if (savedClock.shift) {
       App.currentShiftLabel = savedClock.shift;
       const el = App.$("#clock-date");
@@ -998,10 +1035,10 @@
       App.flushOutbox();
       setInterval(() => { if (readBox().length) App.flushOutbox(); }, 30000);
       if (App.user.role === "MANAGER" || App.user.role === "DIRECTOR") watchUse();
-      if (App.user.role === "DIRECTOR" && !onPasswordPage) App.refreshCheckCount();
-      if (App.user.role === "MANAGER" && !onPasswordPage) managerPrompts();
+      if (App.user.role === "DIRECTOR" && !onPasswordPage) App.afterPageData(App.refreshCheckCount);
+      if (App.user.role === "MANAGER" && !onPasswordPage) App.afterPageData(managerPrompts);
       if (!onPasswordPage) {
-        App.refreshCounts();
+        App.afterPageData(App.refreshCounts);       // meanwhile the menu shows the last known numbers
         // New messages show while a page stays open (only while it is on screen).
         setInterval(() => { if (document.visibilityState === "visible") App.refreshCounts(); }, 2 * 60 * 1000);
       }
@@ -1021,130 +1058,32 @@
   }
   /** Forget it when the person or station changes (log in, log out, the login ends, switch station). */
   App.forgetBoot = () => {
-    try { [BOOT, "kigala.alerts", "kigala.checks"].forEach((k) => sessionStorage.removeItem(k)); } catch (e) { /* ignore */ }
-    forgetCopies();
+    try { [BOOT, "kigala.alerts", "kigala.messages", "kigala.checks"].forEach((k) => sessionStorage.removeItem(k)); } catch (e) { /* ignore */ }
   };
   // Only what the page is drawn from (not times like "last login", which change on their own).
   const bootKey = (me, s) => JSON.stringify([
     ["id", "role", "full_name", "username", "station_id", "must_change_password", "is_active", "stations"].map((k) => me.user[k]),
     s.station && [s.station.id, s.station.name], s.settings, !!s.demo]);
 
-  /* ------------------------------------------- pages open at once, without flicker */
-  /* Each page draws its menu and top bar before the browser shows its first frame (#page-drawn at the
-     end of every page). The page's own content is drawn piece by piece while its data arrives, so it
-     stays hidden (a thin loading bar shows instead) and appears in one go once the page's first
-     App.run - its main code - has finished. It is never left hidden for long, whatever happens.
-     Meanwhile, a page this tab showed in the last few minutes shows its last copy at once (see below). */
+  /* ------------------------------------------------------- pages open at once */
+  /* As in the hotel system: each page draws its menu and top bar before the browser shows its first
+     frame (#page-drawn at the end of every page), with the menu scrolled where it was, so they stay
+     still. The page's content shows at once, without fading; parts still waiting for their
+     data say "Loading…", and a thin bar shows under the header until the page's first App.run - its
+     main code - has finished (never longer than 6 s). Then the counters and checks are asked for. */
   let pageStarted = false;
   App.ready = () => {
     const shell = document.getElementById("shell");
-    if (shell) { shell.classList.add("is-ready"); shell.classList.remove("has-copy"); }
-    App.$$(".page-copy").forEach((copy) => copy.remove());
+    if (shell) shell.classList.add("is-ready");
     if (!pageShown) { pageShown = true; afterShown(); }
   };
   setTimeout(App.ready, 6000);
 
-  /* The last copy of a page: what the page looked like once it had loaded, the last time this tab
-     opened it. It is shown at once while the fresh figures load, cannot be used (inert), and is then
-     replaced by the fresh page in one go. Kept for this browser tab only (sessionStorage), for
-     COPY_MINUTES - less than the 30-minute idle logout, so a copy is never shown once the login has
-     ended - and forgotten on log out, when the login ends, on switching station and when the tab closes. */
-  const COPY = "kigala.copy:";           // + the page's address
-  const COPIES = "kigala.copies";        // { address: when it was kept }
-  const COPY_MINUTES = 20;
-  const COPIES_KEPT = 6;
-  const COPY_MAX_CHARS = 300000;         // long lists are not kept (browser storage is small)
-  const copyName = () => COPY + location.pathname + location.search;
-  const keepsCopies = () => !location.pathname.endsWith("/change-password.html");
-  const pageContent = () => document.querySelector("main.content");   // the copy is a div, never a main
-
-  function readCopies() {
-    try { return JSON.parse(sessionStorage.getItem(COPIES) || "{}") || {}; } catch (e) { return {}; }
-  }
-  function forgetCopies() {
-    try {
-      const names = [];
-      for (let i = 0; i < sessionStorage.length; i += 1) {
-        const name = sessionStorage.key(i);
-        if (name && name.startsWith(COPY)) names.push(name);
-      }
-      names.concat([COPIES]).forEach((name) => sessionStorage.removeItem(name));
-    } catch (e) { /* ignore */ }
-  }
-
-  function keepCopy() {
-    const page = pageContent();
-    if (!page || !App.user || !keepsCopies()) return;
-    const copy = page.cloneNode(true);
-    // Charts are drawn on canvases, which a copy of the page does not keep: they are kept as pictures.
-    const charts = page.querySelectorAll("canvas");
-    copy.querySelectorAll("canvas").forEach((canvas, i) => {
-      if (!charts[i] || !charts[i].width || !charts[i].height) return;
-      const picture = document.createElement("img");
-      try { picture.src = charts[i].toDataURL("image/webp", 0.8); } catch (e) { return; }
-      picture.className = "chart-copy";
-      picture.alt = "";
-      canvas.replaceWith(picture);
-    });
-    // Fields show what they showed (a copy of the page only keeps what was written in its HTML);
-    // never a password or a chosen file.
-    const fields = page.querySelectorAll("input, select, textarea");
-    copy.querySelectorAll("input, select, textarea").forEach((field, i) => {
-      const shown = fields[i];
-      if (!shown || shown.tagName !== field.tagName) return;
-      if (field.tagName === "SELECT") {
-        Array.from(field.options).forEach((o, j) => o.toggleAttribute("selected", j === shown.selectedIndex));
-      } else if (field.tagName === "TEXTAREA") {
-        field.textContent = shown.value;
-      } else if (shown.type === "checkbox" || shown.type === "radio") {
-        field.toggleAttribute("checked", shown.checked);
-      } else if (shown.type !== "password" && shown.type !== "file") {
-        field.setAttribute("value", shown.value);
-      } else {
-        field.removeAttribute("value");
-      }
-    });
-    // Nothing in the copy may be found by the page's own code (ids, form fields, labels).
-    copy.querySelectorAll("[id], [name], [for], [list], [form]").forEach((el) =>
-      ["id", "name", "for", "list", "form"].forEach((attr) => el.removeAttribute(attr)));
-    const html = copy.innerHTML;
-    if (html.length > COPY_MAX_CHARS) return;
-    const saved = JSON.stringify({ html, user: App.user.id, station: App.user.station_id });
-    const kept = readCopies();
-    kept[location.pathname + location.search] = Date.now();
-    const newestFirst = Object.keys(kept).sort((a, b) => kept[b] - kept[a]);
-    try {
-      newestFirst.slice(COPIES_KEPT).forEach((address) => { delete kept[address]; sessionStorage.removeItem(COPY + address); });
-      sessionStorage.setItem(copyName(), saved);
-      sessionStorage.setItem(COPIES, JSON.stringify(kept));
-    } catch (e) {
-      forgetCopies();          // the browser's storage is full: start again with this page only
-      try {
-        sessionStorage.setItem(copyName(), saved);
-        sessionStorage.setItem(COPIES, JSON.stringify({ [location.pathname + location.search]: Date.now() }));
-      } catch (e2) { forgetCopies(); }
-    }
-  }
-
-  function showLastCopy() {
-    const page = pageContent();
-    const shell = document.getElementById("shell");
-    if (!page || !shell || !keepsCopies() || shell.classList.contains("is-ready")) return;
-    const keptAt = readCopies()[location.pathname + location.search];
-    if (!(Date.now() - keptAt < COPY_MINUTES * 60000)) return;
-    let saved = null;
-    try { saved = JSON.parse(sessionStorage.getItem(copyName()) || "null"); } catch (e) { return; }
-    if (!saved || saved.user !== App.user.id || saved.station !== App.user.station_id) return;
-    const copy = document.createElement("div");
-    copy.className = `${page.className} page-copy`;
-    if (page.hasAttribute("style")) copy.setAttribute("style", page.getAttribute("style"));
-    copy.setAttribute("aria-hidden", "true");
-    copy.inert = true;
-    // This page as this site drew it on this tab; the site's rules (CSP) never run scripts written in it.
-    copy.innerHTML = saved.html;
-    page.after(copy);          // after the page, so the page's own code always finds its own elements first
-    shell.classList.add("has-copy");
-  }
+  // Pages are no longer copied into the tab's storage to show while they load (they show at once
+  // instead): drop copies an older version of the site left in this tab.
+  try {
+    Object.keys(sessionStorage).filter((k) => /^kigala\.cop(y:|ies$)/.test(k)).forEach((k) => sessionStorage.removeItem(k));
+  } catch (e) { /* ignore */ }
 
   /* Every press answers at once: a pressed button dims and cannot be pressed again until its work is
      done (a thin bar under the header shows when that takes a moment); a pressed menu item is
@@ -1209,20 +1148,13 @@
     const first = !pageStarted;
     pageStarted = true;
     const done = first ? null : startWork();
-    let failed = false;
     const run = fn().catch((err) => {
-      failed = true;
       if (err && err.message === "Please log in") return;
       console.error(err);
       App.error(err);
     });
     if (done) run.finally(done);
-    if (first) {
-      run.finally(() => {
-        App.ready();
-        if (!failed) requestAnimationFrame(() => setTimeout(keepCopy, 0));   // once the page is on screen
-      });
-    }
+    if (first) run.finally(App.ready);
     return run;
   };
 })();
