@@ -242,7 +242,8 @@ def create_app(config_class=Config):
             "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'")
         if app.config.get("FORCE_HTTPS"):
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        if request.path.startswith("/api/"):
+        # The health check too: a kept "ok" would say the server and database work when they do not.
+        if request.path.startswith("/api/") or request.path == "/healthz":
             response.headers["Cache-Control"] = "no-store"
         else:
             # Pages, scripts and styles: always check for a newer version (cheap 304 if unchanged),
