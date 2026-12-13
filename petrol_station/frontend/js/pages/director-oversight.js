@@ -179,9 +179,7 @@ App.run(async () => {
   App.$("#location").addEventListener("change", (e) => App.run(async () => { station = e.target.value; await load(); }));
   App.$("#days").addEventListener("change", (e) => App.run(async () => { days = Number(e.target.value); await load(); }));
 
-  if (tab !== "checks") {
-    const d = await App.get(`/api/director/checks${App.qs({ days: 1 })}`);    // the list of locations
-    fillLocations(d.locations);
-  }
-  await load();
+  // The list of locations is asked for together with the tab's own data (one request).
+  const locations = tab !== "checks" ? App.get(`/api/director/checks${App.qs({ days: 1 })}`) : null;
+  await Promise.all([locations && locations.then((d) => fillLocations(d.locations)), load()]);
 });

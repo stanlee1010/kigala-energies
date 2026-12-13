@@ -52,8 +52,8 @@ App.run(async () => {
   }
 
   /* Which warnings are urgent: urgent ones are listed first, in red, and turn the menu counter red. */
-  async function loadUrgency() {
-    const { kinds } = await App.get("/api/alerts/urgency");
+  async function loadUrgency(asked) {
+    const { kinds } = await asked;
     const card = App.h(`<form class="card stack" id="urgency-form" novalidate>
       <h2>Which warnings are urgent</h2>
       <p class="small muted">Urgent warnings are shown first and in red, and the ⚠️ Warnings counter in the menu turns red while one
@@ -78,6 +78,9 @@ App.run(async () => {
     });
   }
 
+  // Asked for together with the settings (one request); the card is drawn under them.
+  const urgency = App.get("/api/alerts/urgency");
+  urgency.catch(() => null);
   await load();
-  await loadUrgency();
+  await loadUrgency(urgency);
 });

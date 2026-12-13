@@ -313,8 +313,10 @@ def test_oversight_page_is_in_the_director_menu():
 def test_phones_do_not_keep_private_answers():
     import re
     sw = (ROOT / "frontend" / "sw.js").read_text(encoding="utf-8")
-    never_saved = re.search(r"if \(/\^\\/api\\/\(([^)]*)\)/\.test\(url\.pathname\)\) return;", sw)
+    never_saved = re.search(r"const NOT_KEPT = /\^\\/api\\/\(([^)]*)\)/;", sw)
     assert never_saved, "the list of answers phones never save is missing from sw.js"
+    # Used for data asked for alone and for each part of data asked for together (app.js, /api/batch).
+    assert "if (NOT_KEPT.test(url.pathname)) return;" in sw and "!NOT_KEPT.test(pathOf(address))" in sw
     kinds = never_saved.group(1).replace("\\/", "/").split("|")
     for private in ("salaries", "staff/my-salary", "users", "audit", "director", "government-payments", "capital"):
         assert private in kinds, private

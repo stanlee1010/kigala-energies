@@ -13,6 +13,18 @@
     .then((me) => { location.href = App.home(me.user); })
     .catch(() => null);
 
+  // That also woke the server and its database (online they sleep when unused and take a moment to
+  // wake). When someone comes back to sign in on a page left open, wake them again (at most every
+  // 4 minutes), so pressing Log in does not wait for them.
+  let wokeAt = Date.now();
+  const wake = () => {
+    if (Date.now() - wokeAt < 4 * 60 * 1000) return;
+    wokeAt = Date.now();
+    App.api("GET", "/api/auth/me", undefined, { allow401: true }).catch(() => null);
+  };
+  ["focusin", "input", "pointerdown"].forEach((type) => document.addEventListener(type, wake));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") wake(); });
+
   /** "next" is only followed to a page of this site (never e.g. /\evil.example, which browsers read as //evil.example). */
   function sameSitePath(next) {
     if (!next || !next.startsWith("/")) return null;
@@ -25,7 +37,7 @@
   async function login(credentials, url) {
     const res = await App.api("POST", url || "/api/auth/login", credentials, { allow401: true });
     if (res.two_step_required) { askForCode(res.ticket); return; }
-    finish(res.user);
+    await finish(res.user);
   }
 
   // 2-step login (managers/director who turned it on): the 6-digit code from the authenticator app.
@@ -48,7 +60,7 @@
       codeBtn.disabled = true;
       try {
         const res = await App.api("POST", "/api/auth/login/code", { ticket, code: App.$("#code", step).value }, { allow401: true });
-        finish(res.user);
+        await finish(res.user);
       } catch (err) {
         App.error(err);
         App.$("#code", step).value = "";
@@ -58,11 +70,14 @@
     });
   }
 
-  function finish(user) {
+  async function finish(user) {
     // Saved copies of pages' data belong to whoever used this device before: forget them.
     if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage("clear-data");
+    // The first page's start-up info (who, settings, clock) in one request now: it then draws at once.
+    await App.fetchStart().catch(() => null);
     if (user.must_change_password) location.href = "/change-password.html";
     else location.href = sameSitePath(new URLSearchParams(location.search).get("next")) || App.home(user);
+    return new Promise(() => {});   // the buttons stay disabled while the page opens
   }
 
   // After too many wrong passwords the server says how long to wait: count it down on the button.

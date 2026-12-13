@@ -59,7 +59,7 @@
       // A very slow connection is treated like no connection for saves that can wait.
       const ctrl = canQueue ? new AbortController() : null;
       if (ctrl) { init.signal = ctrl.signal; setTimeout(() => ctrl.abort(), 20000); }
-      res = await fetch(url, init);
+      res = method === "GET" && !ON_ITS_OWN.test(url) ? await together(url, init) : await fetch(url, init);
     } catch (e) {
       if (canQueue) { queue(method, url, data, key, savedAt); return { queued: true }; }
       const err = new Error("No internet connection — this was not saved. Please try again when the connection is back.");
@@ -92,6 +92,55 @@
     }
     return payload;
   };
+
+  /* One request for the data asked for at the same moment (GET /api/batch, backend/routes/batch.py):
+     every trip to the server takes time and it answers only a few at once, so separate requests
+     waited in line. Each part comes back as its own reply, so App.api above handles it as if it had
+     been asked for on its own (log in again, errors, offline copies). Files, and the training
+     addresses that work without logging in (a batch needs a login), are asked for alone. */
+  const ON_ITS_OWN = /^\/api\/(attachments|batch|demo)(\/|\?|$)/;
+  const BUNDLE_MAX = 12;     // as backend/routes/batch.py MAX_PARTS
+  let asked = [];
+  const nextTask = (() => {
+    // Runs once everything started now has asked (a task, not a timer: timers can wait up to a
+    // second in pages built ahead of time and in background tabs).
+    if (typeof MessageChannel === "undefined") return (fn) => setTimeout(fn, 0);
+    const channel = new MessageChannel(), waiting = [];
+    channel.port1.onmessage = () => waiting.shift()();
+    return (fn) => { waiting.push(fn); channel.port2.postMessage(0); };
+  })();
+  function together(url, init) {
+    return new Promise((resolve, reject) => {
+      asked.push({ url, init, resolve, reject });
+      if (asked.length === 1) nextTask(sendAsked);
+    });
+  }
+  function sendAsked() {
+    const all = asked;
+    asked = [];
+    for (let i = 0; i < all.length; i += BUNDLE_MAX) sendGroup(all.slice(i, i + BUNDLE_MAX));
+  }
+  async function sendGroup(group) {
+    if (group.length === 1) { fetch(group[0].url, group[0].init).then(group[0].resolve, group[0].reject); return; }
+    let res, payload;
+    try {
+      res = await fetch("/api/batch?" + group.map((g) => "p=" + encodeURIComponent(g.url)).join("&"), group[0].init);
+      payload = await res.json().catch(() => null);
+    } catch (e) {
+      group.forEach((g) => g.reject(e));
+      return;
+    }
+    const results = payload && Array.isArray(payload.results) && payload.results.length === group.length ? payload.results : null;
+    const reply = (body, status, offlineAt) => {
+      const headers = { "Content-Type": "application/json" };
+      if (offlineAt != null) headers["X-Offline-Copy"] = offlineAt;   // a copy saved on this device
+      return new Response(JSON.stringify(body), { status, headers });
+    };
+    group.forEach((g, i) => g.resolve(results
+      ? reply(results[i].body, results[i].status, results[i].offline)
+      // Refused as a whole (e.g. too many requests): every part gets that answer.
+      : reply(payload || { error: `Request failed (${res.status})` }, res.ok ? 502 : res.status)));
+  }
   /* ----------------------------------------------- offline: save now, send later */
   // Meter readings, online money and expense sheets saved without internet stay on this device,
   // in order, and are sent automatically when the connection is back. Every save carries its own
@@ -796,17 +845,17 @@
   /** The server's UTC time now (for "typed at" on saves made offline). */
   App.serverUtcNow = () => new Date(Date.now() + utcOffset);
 
+  function setClock(t) {
+    clockOffset = Date.parse(t.now + "Z") - Date.now();
+    if (t.utc) utcOffset = Date.parse(t.utc + "Z") - Date.now();
+    try { localStorage.setItem("kigala.clock", JSON.stringify({ station: clockOffset, utc: utcOffset, at: Date.now(), shift: t.current_shift })); } catch (e) { /* ignore */ }
+    pausedAt = t.paused ? Date.parse(t.now + "Z") : null;
+    App.currentShiftLabel = t.current_shift;
+    const el = App.$("#clock-date");
+    if (el) el.dataset.shift = t.current_shift;
+  }
   async function syncClock() {
-    try {
-      const t = await App.get("/api/time");
-      clockOffset = Date.parse(t.now + "Z") - Date.now();
-      if (t.utc) utcOffset = Date.parse(t.utc + "Z") - Date.now();
-      try { localStorage.setItem("kigala.clock", JSON.stringify({ station: clockOffset, utc: utcOffset, at: Date.now(), shift: t.current_shift })); } catch (e) { /* ignore */ }
-      pausedAt = t.paused ? Date.parse(t.now + "Z") : null;
-      App.currentShiftLabel = t.current_shift;
-      const el = App.$("#clock-date");
-      if (el) el.dataset.shift = t.current_shift;
-    } catch (e) { /* keep ticking with the previous offset */ }
+    try { setClock(await App.get("/api/time")); } catch (e) { /* keep ticking with the previous offset */ }
   }
 
   function tick() {
@@ -976,7 +1025,7 @@
     const known = readBoot();
     // Asked together (each trip to the server takes time); settings are only used once logged in.
     const ask = () => Promise.all([App.get("/api/auth/me"), App.get("/api/settings")]);
-    let me, s;
+    let me, s, clock = null;
     if (known) {
       ({ me, s } = known);
       if (!(Date.now() - known.at < 60000)) App.afterPageData(() => ask().then(([m, st]) => {
@@ -984,7 +1033,9 @@
         if (bootKey(m, st) !== bootKey(me, s)) location.reload();
       }).catch(() => null));
     } else {
+      // Nothing known on this tab yet: the clock is asked for in the same request.
       const fresh = ask();
+      clock = syncClock();
       [me, s] = await fresh;
       saveBoot(me, s);
     }
@@ -1015,7 +1066,8 @@
     // A known clock offset is good enough to show the page now; it is re-measured every 5 minutes.
     // Training: the clock is paused, so it is always asked for.
     const clockAge = Date.now() - (savedClock.at || 0);
-    if (App.demo || savedClock.station === undefined) await syncClock();
+    if (clock) await clock;      // already on its way, with who is logged in
+    else if (App.demo || savedClock.station === undefined) await syncClock();
     else if (!(clockAge >= 0 && clockAge < 5 * 60 * 1000)) App.afterPageData(() => syncClock().then(tick));
     else if (savedClock.shift) {
       App.currentShiftLabel = savedClock.shift;
@@ -1056,6 +1108,16 @@
   function saveBoot(me, s) {
     try { sessionStorage.setItem(BOOT, JSON.stringify({ me, s, at: Date.now() })); } catch (e) { /* ignore */ }
   }
+  /** Opening the site or just signed in: who is logged in, the settings and the clock in one request,
+      kept for the page about to open, which then draws at once and asks only for its own data.
+      Rejects (status 401) when nobody is logged in. */
+  App.fetchStart = async () => {
+    const get = (url) => App.api("GET", url, undefined, { allow401: true });
+    const [me, s, t] = await Promise.all([get("/api/auth/me"), get("/api/settings"), get("/api/time")]);
+    saveBoot(me, s);
+    setClock(t);
+    return me;
+  };
   /** Forget it when the person or station changes (log in, log out, the login ends, switch station). */
   App.forgetBoot = () => {
     try { [BOOT, "kigala.alerts", "kigala.messages", "kigala.checks"].forEach((k) => sessionStorage.removeItem(k)); } catch (e) { /* ignore */ }
